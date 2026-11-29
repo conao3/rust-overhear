@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::sync::{LazyLock, Mutex};
 
-use super::{DictionaryRegistry, normalize_surface};
+use super::{DictionaryRegistry, is_japanese, normalize_surface};
 
 static FREQUENCIES: LazyLock<HashMap<&'static str, i32>> = LazyLock::new(|| {
     include_str!("../../data/en-frequency.txt")
@@ -134,17 +134,28 @@ fn compact_gloss(definition: &str) -> Gloss {
     {
         return Gloss::Excluded;
     }
-    if !text
-        .chars()
-        .any(|c| ('\u{3040}'..='\u{30ff}').contains(&c) || ('\u{3400}'..='\u{9fff}').contains(&c))
-    {
+    if !text.chars().any(is_japanese) {
         return Gloss::Missing;
     }
+    let text = without_expansion(text);
     let mut short: String = text.chars().take(12).collect();
     if text.chars().count() > 12 {
         short.push('…');
     }
     Gloss::Text(short)
+}
+
+fn without_expansion(text: &str) -> &str {
+    let translation =
+        text.trim_start_matches(|c: char| c.is_ascii_alphabetic() || " '.-".contains(c));
+    let expansion = text[..text.len() - translation.len()].trim();
+    if expansion.contains(' ')
+        && !translation.starts_with(|c| ('\u{3040}'..='\u{309f}').contains(&c))
+    {
+        translation.trim_start_matches('・')
+    } else {
+        text
+    }
 }
 
 #[cfg(test)]
@@ -257,6 +268,25 @@ mod tests {
             Gloss::Text("あいうえおかきくけこさし…".into())
         );
         assert!(FREQUENCIES["the"] < 1000);
+    }
+
+    #[test]
+    fn short_gloss_drops_the_english_expansion_of_an_abbreviation() {
+        for (definition, expected) in [
+            ("United States of America アメリカ合衆国", "アメリカ合衆国"),
+            ("prisoner of war・戦争捕虜", "戦争捕虜"),
+            ("Women's Army Corps 陸軍婦人部隊", "陸軍婦人部隊"),
+            ("Great Britainの古代ローマ名", "Great Britai…"),
+            ("pick upすること", "pick upすること"),
+            ("be動詞の一人称", "be動詞の一人称"),
+            ("X線", "X線"),
+        ] {
+            assert_eq!(
+                compact_gloss(definition),
+                Gloss::Text(expected.into()),
+                "{definition}"
+            );
+        }
     }
 
     #[test]

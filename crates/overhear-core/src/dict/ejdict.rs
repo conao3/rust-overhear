@@ -12,12 +12,21 @@ use std::fs::File;
 use std::io::{BufRead, BufReader};
 use std::path::Path;
 
-use anyhow::{Context, Result, anyhow};
+use anyhow::{Context, Result, ensure};
 
-use super::{DictEntry, DictSense, Dictionary, inflection_candidates, normalize_surface};
+use super::{
+    DictEntry, DictSense, Dictionary, inflection_candidates, is_japanese, normalize_surface,
+};
 
 /// 語義の区切り。
 const SENSE_SEPARATOR: &str = " / ";
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Rank {
+    Emphasized,
+    Plain,
+    Abbreviation,
+}
 
 pub struct EjDict {
     entries: HashMap<String, Vec<String>>,
@@ -34,31 +43,48 @@ impl EjDict {
         let path = path.as_ref();
         let file =
             File::open(path).with_context(|| format!("英和辞書を開けない: {}", path.display()))?;
+        let dictionary = Self::read(BufReader::new(file))
+            .with_context(|| format!("英和辞書を読めない: {}", path.display()))?;
+        tracing::info!(lemmas = dictionary.entries.len(), path = %path.display(), "英和辞書を読み込んだ");
+        Ok(dictionary)
+    }
 
-        let mut entries: HashMap<String, Vec<String>> = HashMap::new();
-        for line in BufReader::new(file).lines() {
+    fn read(reader: impl BufRead) -> Result<Self> {
+        let mut rows: HashMap<String, Vec<((Rank, bool), Vec<String>)>> = HashMap::new();
+        for line in reader.lines() {
             let line = line?;
-            let Some((word, meaning)) = line.split_once('\t') else {
+            let Some((headword, meaning)) = line.split_once('\t') else {
                 continue;
             };
-            let word = word.trim().to_lowercase();
-            if word.is_empty() {
-                continue;
-            }
             let senses: Vec<String> = meaning
                 .split(SENSE_SEPARATOR)
                 .map(|s| s.trim().to_string())
                 .filter(|s| !s.is_empty())
                 .collect();
-            if !senses.is_empty() {
-                entries.entry(word).or_default().extend(senses);
+            if senses.is_empty() {
+                continue;
+            }
+            let spellings = spellings(headword);
+            let rank = rank(&spellings, meaning);
+            for (index, word) in spellings.into_iter().enumerate() {
+                let word = word.to_lowercase();
+                let mut senses = senses.clone();
+                senses.sort_by_key(|sense| refers_to(sense, &word));
+                let group = rows.entry(word).or_default();
+                if !group.iter().any(|(_, existing)| *existing == senses) {
+                    group.push(((rank, index > 0), senses));
+                }
             }
         }
 
-        if entries.is_empty() {
-            return Err(anyhow!("英和辞書が空: {}", path.display()));
-        }
-        tracing::info!(lemmas = entries.len(), path = %path.display(), "英和辞書を読み込んだ");
+        let entries: HashMap<String, Vec<String>> = rows
+            .into_iter()
+            .map(|(word, mut group)| {
+                group.sort_by_key(|(key, _)| *key);
+                (word, group.into_iter().flat_map(|(_, s)| s).collect())
+            })
+            .collect();
+        ensure!(!entries.is_empty(), "英和辞書が空");
         Ok(Self { entries })
     }
 
@@ -70,6 +96,12 @@ impl EjDict {
         let mut visited = HashSet::from([word.to_owned()]);
         let mut resolved = Vec::new();
         while let Some(definition) = pending.pop() {
+            if resolved
+                .iter()
+                .any(|sense: &DictSense| sense.definition == *definition)
+            {
+                continue;
+            }
             resolved.push(DictSense {
                 definition: definition.clone(),
                 synonyms: Vec::new(),
@@ -86,6 +118,66 @@ impl EjDict {
         }
         resolved
     }
+}
+
+fn spellings(headword: &str) -> Vec<&str> {
+    let mut depth = 0;
+    headword
+        .split(|c: char| {
+            depth += match c {
+                '(' => 1,
+                ')' => -1,
+                _ => 0,
+            };
+            c == ',' && depth == 0
+        })
+        .map(str::trim)
+        .filter(|word| !word.is_empty())
+        .collect()
+}
+
+fn refers_to(sense: &str, word: &str) -> bool {
+    sense
+        .strip_prefix('=')
+        .map(|reference| reference.trim_start().to_lowercase())
+        .and_then(|reference| reference.strip_prefix(word).map(str::to_owned))
+        .is_some_and(|rest| {
+            !rest
+                .trim_start()
+                .starts_with(|c: char| c.is_ascii_alphanumeric())
+        })
+}
+
+fn rank(spellings: &[&str], meaning: &str) -> Rank {
+    let capitalized = |word: &&str| word.starts_with(|c: char| c.is_uppercase());
+    let abbreviated = spellings
+        .iter()
+        .any(|word| capitalized(word) && !word.contains(char::is_lowercase));
+    let expanded =
+        spellings.iter().any(capitalized) && meaning.starts_with(|c: char| c.is_ascii_alphabetic());
+    if abbreviated || expanded {
+        Rank::Abbreviation
+    } else if has_emphasized_translation(meaning) {
+        Rank::Emphasized
+    } else {
+        Rank::Plain
+    }
+}
+
+fn has_emphasized_translation(meaning: &str) -> bool {
+    let mut depth = 0;
+    let mut emphasized = false;
+    for c in meaning.chars() {
+        match c {
+            '《' | '〈' | '(' | '（' | '[' | '［' => depth += 1,
+            '》' | '〉' | ')' | '）' | ']' | '］' => depth -= 1,
+            '『' => emphasized = true,
+            '』' => emphasized = false,
+            _ if emphasized && depth == 0 && is_japanese(c) => return true,
+            _ => {}
+        }
+    }
+    false
 }
 
 impl Dictionary for EjDict {
@@ -217,6 +309,147 @@ mod tests {
             .collect();
         assert_eq!(definitions, ["=two", "=one", "二つ", "一つ"]);
         assert_eq!(dictionary.lookup("missing")[0].senses[1].definition, "不足");
+    }
+
+    fn read(text: &str) -> EjDict {
+        EjDict::read(text.as_bytes()).unwrap()
+    }
+
+    fn definitions(dictionary: &EjDict, word: &str) -> Vec<String> {
+        dictionary
+            .lookup(word)
+            .into_iter()
+            .flat_map(|entry| entry.senses)
+            .map(|sense| sense.definition)
+            .collect()
+    }
+
+    #[test]
+    fn ordinary_words_come_before_abbreviations_spelled_the_same() {
+        let dictionary = read(
+            "AM,A.M.\tante meridiem 午前 / 『午前』\n\
+             SALT\tStrategic Arms Limitation Talks戦略兵器制限交渉\n\
+             Lab\tLabour Party(英国の)労働党\n\
+             SAT\tScholastic Aptitude Test\n\
+             am\tbe動詞の一人称単数\n\
+             lab\t実験室(laboratory)\n\
+             salt\t〈U〉『塩』,食塩 / 塩の\n\
+             sat\tsitの過去・過去分詞\n\
+             NASA\tアメリカ航空宇宙局\n",
+        );
+        assert_eq!(
+            definitions(&dictionary, "SALT"),
+            [
+                "〈U〉『塩』,食塩",
+                "塩の",
+                "Strategic Arms Limitation Talks戦略兵器制限交渉"
+            ]
+        );
+        assert_eq!(definitions(&dictionary, "lab")[0], "実験室(laboratory)");
+        assert_eq!(definitions(&dictionary, "am")[0], "be動詞の一人称単数");
+        assert_eq!(definitions(&dictionary, "sat")[0], "sitの過去・過去分詞");
+        assert_eq!(definitions(&dictionary, "nasa"), ["アメリカ航空宇宙局"]);
+    }
+
+    #[test]
+    fn headwords_with_an_emphasized_translation_come_first() {
+        let dictionary = read(
+            "Bell\tベル(『Alexander Graham』~;米国の科学者)\n\
+             China\t『中国』(正式名『the People's Republic of China』)\n\
+             Japan\t『日本』\n\
+             John\t英国王ジョン(『King~』)\n\
+             Job\tヨブ\n\
+             Peter\tペテロ(『Saint』(『St.』)~)\n\
+             bell\t『鐘』,釣り鐘\n\
+             china\t『磁器』(porcelain)\n\
+             japan\t黒い漆(うるし)\n\
+             job\t(職としての)『職』,勤め口\n\
+             john\t手洗い,便所\n\
+             peter\tしだいに衰える《+『名』+『out』》\n",
+        );
+        for (word, expected) in [
+            ("bell", "『鐘』,釣り鐘"),
+            (
+                "china",
+                "『中国』(正式名『the People's Republic of China』)",
+            ),
+            ("japan", "『日本』"),
+            ("job", "(職としての)『職』,勤め口"),
+            ("john", "英国王ジョン(『King~』)"),
+            ("peter", "ペテロ(『Saint』(『St.』)~)"),
+        ] {
+            assert_eq!(definitions(&dictionary, word)[0], expected, "{word}");
+        }
+    }
+
+    #[test]
+    fn every_spelling_in_a_headword_is_looked_up() {
+        let dictionary = read(
+            "Church of Christ,Scientist\tChristian Science Churchの正式名\n\
+             beauty parlor(shop,salon)\t美容院\n\
+             flavor,flavour\t(独特の)『風味』,味 / 調味料\n\
+             Mediterranean\t=Mediterranean Sea / 地中海地方\n\
+             plough,plow\t=plow / 『すき』\n\
+             scientist\t『科学者』,自然科学者\n\
+             storey,story\t=story (家・建物の)階,階層 / 〈C〉『話』,実話\n\
+             WASP,Wasp\tワスプ\n\
+             wasp\tスズメバチ\n",
+        );
+        for word in ["flavor", "flavour", "flavors", "FLAVOUR,"] {
+            assert_eq!(
+                definitions(&dictionary, word),
+                ["(独特の)『風味』,味", "調味料"],
+                "{word}"
+            );
+        }
+        assert_eq!(definitions(&dictionary, "plow"), ["『すき』", "=plow"]);
+        assert_eq!(definitions(&dictionary, "plough"), ["=plow", "『すき』"]);
+        assert_eq!(
+            definitions(&dictionary, "story"),
+            ["〈C〉『話』,実話", "=story (家・建物の)階,階層"]
+        );
+        assert_eq!(
+            definitions(&dictionary, "scientist"),
+            ["『科学者』,自然科学者", "Christian Science Churchの正式名"]
+        );
+        assert_eq!(
+            definitions(&dictionary, "mediterranean"),
+            ["=Mediterranean Sea", "地中海地方"]
+        );
+        assert_eq!(dictionary.lookup("flavours")[0].lemma, "flavour");
+        assert!(dictionary.lookup("salon").is_empty());
+        assert!(dictionary.lookup("salon)").is_empty());
+    }
+
+    #[test]
+    fn bundled_dictionary_ruby_prefers_the_ordinary_word() {
+        use std::sync::Arc;
+
+        let Some(dictionary) = dict() else { return };
+        let registry = super::super::DictionaryRegistry::new(vec![Arc::new(dictionary)]);
+        for (word, expected) in [
+            ("SALT", "塩"),
+            ("flavor.", "風味"),
+            ("flavours", "風味"),
+            ("job", "職"),
+            ("story", "話"),
+            ("USA", "アメリカ合衆国"),
+            ("cat", "猫"),
+            ("net", "網"),
+            ("japan", "日本"),
+            ("china", "中国"),
+        ] {
+            assert_eq!(
+                registry
+                    .ruby
+                    .lookup(&registry, word)
+                    .unwrap()
+                    .text
+                    .as_deref(),
+                Some(expected),
+                "{word}"
+            );
+        }
     }
 
     #[test]

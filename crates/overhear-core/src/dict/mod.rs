@@ -177,6 +177,10 @@ pub fn normalize_surface(surface: &str) -> String {
         .unwrap_or(trimmed)
 }
 
+fn is_japanese(c: char) -> bool {
+    ('\u{3040}'..='\u{30ff}').contains(&c) || ('\u{3400}'..='\u{9fff}').contains(&c)
+}
+
 /// 品詞を持たない辞書向けの、素朴な原形候補。
 ///
 /// WordNet の例外リストのような裏付けが無いので、候補を出して
