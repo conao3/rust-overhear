@@ -105,44 +105,48 @@ function ApiKeyRow({
 }) {
   const [draft, setDraft] = useState("");
   return (
-    <div className="flex items-center gap-3">
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
       <TextField
         type="password"
         value={draft}
         onChange={setDraft}
-        className="flex items-center gap-3"
+        className="flex min-w-0 max-w-107 grow basis-60 items-center gap-3"
       >
-        <Label className="w-32 text-sm text-ink-muted">
+        <Label className="w-32 shrink-0 text-sm text-ink-muted">
           {ENGINE_NAMES[engineId] ?? engineId}
         </Label>
         <Input
           placeholder={configured ? "設定済み (入れ直すと上書き)" : "API キー"}
-          className="w-72 rounded bg-white/5 px-2 py-1 text-sm outline-none ring-1 ring-white/10 data-[focused]:ring-accent"
+          className="min-w-0 flex-1 rounded bg-white/5 px-2 py-1 text-sm outline-none ring-1 ring-white/10 data-[focused]:ring-accent"
         />
       </TextField>
-      <Button
-        className={buttonClass}
-        isDisabled={saving || draft.trim() === ""}
-        onPress={() => void onSave(engineId, draft).then(() => setDraft(""))}
-      >
-        保存
-      </Button>
-      {configured && (
+      <div className="flex shrink-0 items-center gap-3 whitespace-nowrap">
         <Button
           className={buttonClass}
-          isDisabled={saving}
-          onPress={() => void onSave(engineId, null)}
+          isDisabled={saving || draft.trim() === ""}
+          onPress={() => void onSave(engineId, draft).then(() => setDraft(""))}
         >
-          消す
+          保存
         </Button>
-      )}
-      <span
-        className={
-          configured ? "text-xs text-emerald-300" : "text-xs text-ink-muted/70"
-        }
-      >
-        {configured ? "設定済み" : "未設定"}
-      </span>
+        {configured && (
+          <Button
+            className={buttonClass}
+            isDisabled={saving}
+            onPress={() => void onSave(engineId, null)}
+          >
+            消す
+          </Button>
+        )}
+        <span
+          className={
+            configured
+              ? "text-xs text-emerald-300"
+              : "text-xs text-ink-muted/70"
+          }
+        >
+          {configured ? "設定済み" : "未設定"}
+        </span>
+      </div>
     </div>
   );
 }
