@@ -145,8 +145,11 @@
               # libaprilasr.so と libayatana-appindicator は dlopen されるので
               # 実行時の検索パスに載せる。
               LD_LIBRARY_PATH = "${aprilLibDir}:${pkgs.libayatana-appindicator}/lib";
-              GIO_EXTRA_MODULES = "${pkgs.glib-networking}/lib/gio/modules";
             };
+
+            shellHook = ''
+              export GIO_EXTRA_MODULES="${pkgs.glib-networking}/lib/gio/modules''${GIO_EXTRA_MODULES:+:$GIO_EXTRA_MODULES}"
+            '';
           };
 
           treefmt = {
