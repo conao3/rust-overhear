@@ -137,7 +137,7 @@ fn compact_gloss(definition: &str) -> Gloss {
     if !text.chars().any(is_japanese) {
         return Gloss::Missing;
     }
-    let text = without_expansion(text);
+    let text = without_leading_english(text);
     let mut short: String = text.chars().take(12).collect();
     if text.chars().count() > 12 {
         short.push('…');
@@ -145,12 +145,12 @@ fn compact_gloss(definition: &str) -> Gloss {
     Gloss::Text(short)
 }
 
-fn without_expansion(text: &str) -> &str {
+fn without_leading_english(text: &str) -> &str {
     let translation =
-        text.trim_start_matches(|c: char| c.is_ascii_alphabetic() || " '.-".contains(c));
-    let expansion = text[..text.len() - translation.len()].trim();
-    if expansion.contains(' ')
-        && !translation.starts_with(|c| ('\u{3040}'..='\u{309f}').contains(&c))
+        text.trim_start_matches(|c: char| c.is_ascii_alphabetic() || " ='.-".contains(c));
+    let english = text[..text.len() - translation.len()].trim();
+    if (english.contains(' ') || english.starts_with('='))
+        && !translation.starts_with(|c| c == '{' || ('\u{3040}'..='\u{309f}').contains(&c))
     {
         translation.trim_start_matches('・')
     } else {
@@ -271,13 +271,15 @@ mod tests {
     }
 
     #[test]
-    fn short_gloss_drops_the_english_expansion_of_an_abbreviation() {
+    fn short_gloss_drops_english_before_the_translation() {
         for (definition, expected) in [
             ("United States of America アメリカ合衆国", "アメリカ合衆国"),
+            ("=story (家・建物の)階", "階"),
             ("prisoner of war・戦争捕虜", "戦争捕虜"),
             ("Women's Army Corps 陸軍婦人部隊", "陸軍婦人部隊"),
             ("Great Britainの古代ローマ名", "Great Britai…"),
             ("pick upすること", "pick upすること"),
+            ("=sport{形}", "=sport{形}"),
             ("be動詞の一人称", "be動詞の一人称"),
             ("X線", "X線"),
         ] {
