@@ -51,7 +51,7 @@ let
       );
       pnpm = pkgs.overhearPnpm;
       fetcherVersion = 4;
-      hash = "sha256-+Z9yvRmQLMq/5Ox0Zlp4fLXpFKot5mOcSmAmxn54aGw=";
+      hash = "sha256-sf85Ohw9/jmOxBqmgO8i7aNetLAx7/i0s8dCC5KhK84=";
     };
     nativeBuildInputs = with pkgs; [
       overhearNodejs
