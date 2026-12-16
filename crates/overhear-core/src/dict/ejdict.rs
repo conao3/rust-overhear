@@ -50,7 +50,8 @@ impl EjDict {
     }
 
     fn read(reader: impl BufRead) -> Result<Self> {
-        let mut rows: HashMap<String, Vec<((Rank, bool), Vec<String>)>> = HashMap::new();
+        type RankedSenses = ((Rank, bool), Vec<String>);
+        let mut rows: HashMap<String, Vec<RankedSenses>> = HashMap::new();
         for line in reader.lines() {
             let line = line?;
             let Some((headword, meaning)) = line.split_once('\t') else {

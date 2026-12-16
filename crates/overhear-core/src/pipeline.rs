@@ -1470,7 +1470,7 @@ mod feed_tests {
         }
         fn feed(&mut self, _pcm: &[i16]) -> Result<Fed> {
             self.calls += 1;
-            Ok(if self.calls % 3 == 0 {
+            Ok(if self.calls.is_multiple_of(3) {
                 Fed::Dropped
             } else {
                 Fed::Accepted
