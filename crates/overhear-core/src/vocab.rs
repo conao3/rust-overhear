@@ -4,11 +4,12 @@
 //! 保存時にその文・訳・語義・音声を一緒に焼き付けるので、後から元の
 //! segment やリングバッファが消えていても復元できる。
 
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use anyhow::{Context, Result};
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -46,6 +47,9 @@ impl VocabStore {
     pub fn open(data_dir: impl AsRef<Path>) -> Result<Self> {
         let data_dir = data_dir.as_ref().to_path_buf();
         std::fs::create_dir_all(data_dir.join("audio")).context("データディレクトリの作成")?;
+        let data_dir = data_dir
+            .canonicalize()
+            .context("Resolve vocabulary data directory")?;
         let conn = Connection::open(data_dir.join("db.sqlite")).context("SQLite を開けない")?;
         conn.execute_batch(
             r#"
@@ -76,27 +80,29 @@ impl VocabStore {
     pub fn save(&self, item: NewVocab) -> Result<VocabItem> {
         let created_at = chrono::Local::now().to_rfc3339();
 
-        // 音声は保存時点で焼き付ける。リングバッファから溢れても残る。
-        let audio_path = match &item.audio {
-            Some(samples) if !samples.is_empty() => {
-                let name = format!(
-                    "{}-{}.wav",
-                    chrono::Local::now().format("%Y%m%d-%H%M%S%.3f"),
-                    sanitize(&item.lemma)
-                );
-                let path = self.data_dir.join("audio").join(name);
-                std::fs::write(&path, crate::ring::encode_wav(samples, item.sample_rate))
-                    .context("音声の書き出し")?;
-                Some(path.to_string_lossy().into_owned())
-            }
-            _ => None,
-        };
+        // Stage audio in a uniquely named file. Identical words saved in quick
+        // succession must never share or overwrite each other's audio.
+        let mut clip = None;
+        if let Some(samples) = item.audio.as_deref().filter(|samples| !samples.is_empty()) {
+            let mut file = tempfile::Builder::new()
+                .prefix("clip-")
+                .suffix(".wav")
+                .tempfile_in(self.data_dir.join("audio"))
+                .context("Create vocabulary audio file")?;
+            file.write_all(&crate::ring::encode_wav(samples, item.sample_rate))
+                .context("Write vocabulary audio")?;
+            clip = Some(file);
+        }
+        let audio_path = clip
+            .as_ref()
+            .map(|file| file.path().to_string_lossy().into_owned());
 
-        let conn = self
+        let mut conn = self
             .conn
             .lock()
             .map_err(|_| anyhow::anyhow!("lock poisoned"))?;
-        conn.execute(
+        let tx = conn.transaction()?;
+        tx.execute(
             "INSERT INTO vocab (lemma, surface, sentence, translation, definition, audio_path, created_at)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
             params![
@@ -109,7 +115,18 @@ impl VocabStore {
                 created_at,
             ],
         )?;
-        let id = conn.last_insert_rowid();
+        let id = tx.last_insert_rowid();
+        let kept = clip
+            .map(|file| file.keep())
+            .transpose()
+            .context("Keep saved vocabulary audio")?;
+        if let Err(err) = tx.commit() {
+            if let Some((file, path)) = kept {
+                drop(file);
+                let _ = std::fs::remove_file(path);
+            }
+            return Err(err.into());
+        }
 
         Ok(VocabItem {
             id,
@@ -133,27 +150,23 @@ impl VocabStore {
             "SELECT id, lemma, surface, sentence, translation, definition, audio_path, created_at, anki_note_id
              FROM vocab ORDER BY id DESC LIMIT ?1 OFFSET ?2",
         )?;
-        let rows = stmt.query_map(params![limit as i64, offset as i64], |row| {
-            Ok(VocabItem {
-                id: row.get(0)?,
-                lemma: row.get(1)?,
-                surface: row.get(2)?,
-                sentence: row.get(3)?,
-                translation: row.get(4)?,
-                definition: row.get(5)?,
-                audio_path: row.get(6)?,
-                created_at: row.get(7)?,
-                anki_note_id: row.get(8)?,
-            })
-        })?;
+        let rows = stmt.query_map(params![limit as i64, offset as i64], vocab_row)?;
         Ok(rows.collect::<Result<Vec<_>, _>>()?)
     }
 
     pub fn get(&self, id: i64) -> Result<Option<VocabItem>> {
-        Ok(self
-            .list(usize::MAX.min(10_000), 0)?
-            .into_iter()
-            .find(|v| v.id == id))
+        let conn = self
+            .conn
+            .lock()
+            .map_err(|_| anyhow::anyhow!("lock poisoned"))?;
+        Ok(conn
+            .query_row(
+                "SELECT id, lemma, surface, sentence, translation, definition, audio_path, created_at, anki_note_id
+                 FROM vocab WHERE id = ?1",
+                [id],
+                vocab_row,
+            )
+            .optional()?)
     }
 
     pub fn remove(&self, id: i64) -> Result<bool> {
@@ -193,11 +206,18 @@ impl VocabStore {
     }
 }
 
-fn sanitize(s: &str) -> String {
-    s.chars()
-        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
-        .take(24)
-        .collect()
+fn vocab_row(row: &Row<'_>) -> rusqlite::Result<VocabItem> {
+    Ok(VocabItem {
+        id: row.get(0)?,
+        lemma: row.get(1)?,
+        surface: row.get(2)?,
+        sentence: row.get(3)?,
+        translation: row.get(4)?,
+        definition: row.get(5)?,
+        audio_path: row.get(6)?,
+        created_at: row.get(7)?,
+        anki_note_id: row.get(8)?,
+    })
 }
 
 #[cfg(test)]
@@ -249,6 +269,43 @@ mod tests {
         assert!(store.remove(saved.id).unwrap());
         assert!(!std::path::Path::new(&path).exists(), "音声が消えていない");
         assert_eq!(store.count().unwrap(), 0);
+    }
+
+    #[test]
+    fn same_lemma_keeps_separate_audio_files() {
+        let (store, _dir) = store();
+        let first = store.save(sample("dog")).unwrap();
+        let mut next = sample("dog");
+        next.audio = Some(vec![7]);
+        let second = store.save(next).unwrap();
+        assert_ne!(first.audio_path, second.audio_path);
+        assert_eq!(
+            store.get(first.id).unwrap().unwrap().audio_path,
+            first.audio_path
+        );
+        assert_eq!(store.get(-1).unwrap().map(|item| item.id), None);
+        store.remove(first.id).unwrap();
+        let wav = std::fs::read(second.audio_path.unwrap()).unwrap();
+        assert_eq!(&wav[44..], &7i16.to_le_bytes());
+    }
+
+    #[test]
+    fn finds_early_entries_beyond_the_first_ten_thousand() {
+        let (store, _dir) = store();
+        let first = store.save(sample("first")).unwrap();
+        store
+            .conn
+            .lock()
+            .unwrap()
+            .execute_batch(
+                "WITH RECURSIVE ids(n) AS (
+                 VALUES (1) UNION ALL SELECT n + 1 FROM ids WHERE n < 10000
+             )
+             INSERT INTO vocab (lemma, surface, sentence, created_at)
+             SELECT 'later', 'later', 'later', '' FROM ids;",
+            )
+            .unwrap();
+        assert_eq!(store.get(first.id).unwrap().unwrap().lemma, "first");
     }
 
     #[test]

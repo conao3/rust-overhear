@@ -13,6 +13,7 @@ import { SegmentWords } from "./SegmentWords";
 
 type Props = {
   segments: Segment[];
+  isSearching: boolean;
   audioAvailableFromMs: number;
   onPlay: (segment: Segment) => void;
   onTranslate: (segment: Segment) => void;
@@ -26,6 +27,7 @@ type Props = {
 export const SegmentHistory = memo(
   function SegmentHistory({
     segments,
+    isSearching,
     audioAvailableFromMs,
     onPlay,
     onTranslate,
@@ -52,7 +54,9 @@ export const SegmentHistory = memo(
         className="flex flex-col gap-2 outline-none"
         renderEmptyState={() => (
           <div className="py-8 text-center text-sm text-ink-muted">
-            過去の発話がここに表示されます
+            {isSearching
+              ? "No matching subtitles"
+              : "過去の発話がここに表示されます"}
           </div>
         )}
       >
@@ -129,6 +133,7 @@ export const SegmentHistory = memo(
     );
   },
   (prev, next) =>
+    prev.isSearching === next.isSearching &&
     prev.segments.length === next.segments.length &&
     prev.segments.every((segment, index) => segment === next.segments[index]) &&
     prev.audioAvailableFromMs === next.audioAvailableFromMs &&

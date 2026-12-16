@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useSubscription } from "@apollo/client/react";
 
 import { Tab, TabList, TabPanel, Tabs } from "react-aria-components";
@@ -14,6 +14,7 @@ import {
   fetchAudioObjectUrl,
   formatDuration,
 } from "./lib/config";
+import { filterHistory, insertRecentSegment } from "./lib/history";
 import {
   AUDIO_DEVICES,
   CAPTURE_STATE,
@@ -46,6 +47,17 @@ export function App() {
   const [playError, setPlayError] = useState<string | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const objectUrlRef = useRef<string | null>(null);
+  const playbackRequest = useRef<AbortController | null>(null);
+  const [historySearch, setHistorySearch] = useState("");
+
+  useEffect(() => {
+    const audio = audioRef.current;
+    return () => {
+      playbackRequest.current?.abort();
+      audio?.pause();
+      if (objectUrlRef.current) URL.revokeObjectURL(objectUrlRef.current);
+    };
+  }, []);
 
   const { data: segmentsData } = useQuery<{ segments: Segment[] }>(SEGMENTS, {
     variables: { limit: HISTORY_LIMIT },
@@ -88,8 +100,8 @@ export function App() {
         { query: SEGMENTS, variables: { limit: HISTORY_LIMIT } },
         (prev) => {
           const list = prev?.segments ?? [];
-          if (list.some((s) => s.id === incoming.id)) return prev;
-          return { segments: [...list, incoming].slice(-HISTORY_LIMIT) };
+          const segments = insertRecentSegment(list, incoming, HISTORY_LIMIT);
+          return segments === list ? prev : { segments };
         },
       );
     },
@@ -98,32 +110,47 @@ export function App() {
   const segments = useMemo(() => segmentsData?.segments ?? [], [segmentsData]);
   const latest = segments.at(-1) ?? null;
   const history = useMemo(() => segments.slice(0, -1).reverse(), [segments]);
+  const visibleHistory = useMemo(
+    () => filterHistory(history, historySearch),
+    [history, historySearch],
+  );
   const engines = engineData?.translationEngines ?? [];
   const engineId = engines.find((e) => e.isDefault)?.id ?? null;
   const canTranslate = engineId !== null && engineId !== "none";
 
   const play = useCallback(
     async (url: string, durationMs: number) => {
-      if (!audioRef.current) return;
+      const audio = audioRef.current;
+      if (!audio) return;
+      playbackRequest.current?.abort();
+      const request = new AbortController();
+      playbackRequest.current = request;
+      audio.pause();
+      audio.removeAttribute("src");
+      if (objectUrlRef.current) URL.revokeObjectURL(objectUrlRef.current);
+      objectUrlRef.current = null;
       setPlayError(null);
-      // 再生音は既定シンクの monitor に戻ってくる。再生している間は
-      // 入力を閉じておかないと、聞き直すたびに履歴が汚れる。
-      await muteCapture({ variables: { ms: durationMs + 800 } }).catch(
-        () => {},
-      );
+
+      let objectUrl: string | null = null;
       try {
-        // 前回の blob URL を解放してから差し替える。
-        if (objectUrlRef.current) URL.revokeObjectURL(objectUrlRef.current);
-        const objectUrl = await fetchAudioObjectUrl(url);
+        objectUrl = await fetchAudioObjectUrl(url, request.signal);
+        if (request.signal.aborted) return;
+        // Mute only after the clip is ready, and do not play if muting fails.
+        await muteCapture({ variables: { ms: durationMs + 800 } });
+        if (request.signal.aborted) return;
         objectUrlRef.current = objectUrl;
-        audioRef.current.src = objectUrl;
-        await audioRef.current.play();
+        audio.src = objectUrl;
+        objectUrl = null;
+        await audio.play();
       } catch (err) {
+        if (request.signal.aborted) return;
         setPlayError(
           err instanceof AudioUnavailableError
             ? err.message
             : `再生できなかった (${err instanceof Error ? err.message : String(err)})`,
         );
+      } finally {
+        if (objectUrl) URL.revokeObjectURL(objectUrl);
       }
     },
     [muteCapture],
@@ -251,7 +278,10 @@ export function App() {
       />
 
       {playError && (
-        <p className="rounded bg-amber-500/15 px-3 py-2 text-sm text-amber-200">
+        <p
+          role="alert"
+          className="rounded bg-amber-500/15 px-3 py-2 text-sm text-amber-200"
+        >
           {playError}
         </p>
       )}
@@ -284,13 +314,30 @@ export function App() {
               間保持され、古いものから自動で削除されます。
             </p>
           )}
+          <div className="mb-3 flex flex-wrap items-center gap-2">
+            <label htmlFor="history-search" className="text-xs text-ink-muted">
+              Search history
+            </label>
+            <input
+              id="history-search"
+              type="search"
+              className="rounded bg-surface-raised px-2 py-1.5 text-sm outline-none focus-visible:ring-2 focus-visible:ring-accent"
+              placeholder="Find words or translations"
+              value={historySearch}
+              onChange={(event) => setHistorySearch(event.currentTarget.value)}
+            />
+            <span role="status" className="text-xs text-ink-muted">
+              {historySearch.trim() && visibleHistory.length + " matching rows"}
+            </span>
+          </div>
           <SegmentHistory
             audioAvailableFromMs={
               captureState
                 ? Math.max(0, captureState.capturedMs - captureState.bufferedMs)
                 : 0
             }
-            segments={history}
+            segments={visibleHistory}
+            isSearching={historySearch.trim().length > 0}
             onPlay={onPlay}
             onTranslate={translation.request}
             isTranslating={translation.isPending}

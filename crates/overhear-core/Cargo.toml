@@ -25,5 +25,4 @@ libc.workspace = true
 keyring = "4"
 reqwest = { version = "0.13", default-features = false, features = ["json", "rustls", "multipart", "form", "query"] }
 
-[dev-dependencies]
 tempfile.workspace = true

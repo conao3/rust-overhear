@@ -3,6 +3,8 @@
 //! 「文 + その区間の音声 + 単語 + 語義 + 訳」を 1 枚のノートにする。
 //! 音声はローカルパスで渡すので、AnkiConnect が media に取り込む。
 
+use std::time::Duration;
+
 use anyhow::{Context, Result, anyhow};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -37,11 +39,10 @@ pub struct AnkiConnect {
 
 impl AnkiConnect {
     pub fn from_env() -> Self {
-        Self {
-            endpoint: std::env::var("OVERHEAR_ANKI_ENDPOINT")
+        Self::new(
+            std::env::var("OVERHEAR_ANKI_ENDPOINT")
                 .unwrap_or_else(|_| DEFAULT_ENDPOINT.to_string()),
-            client: reqwest::Client::new(),
-        }
+        )
     }
 
     pub fn new(endpoint: impl Into<String>) -> Self {
@@ -56,6 +57,7 @@ impl AnkiConnect {
         let resp = self
             .client
             .post(&self.endpoint)
+            .timeout(Duration::from_secs(10))
             .json(&body)
             .send()
             .await
@@ -66,6 +68,8 @@ impl AnkiConnect {
                 )
             })?;
         let parsed: AnkiResponse = resp
+            .error_for_status()
+            .context("AnkiConnect returned an HTTP error")?
             .json()
             .await
             .context("AnkiConnect の応答を解釈できない")?;
@@ -79,7 +83,7 @@ impl AnkiConnect {
     pub async fn version(&self) -> Result<u32> {
         let v = self.call("version", json!({})).await?;
         v.as_u64()
-            .map(|n| n as u32)
+            .and_then(|n| u32::try_from(n).ok())
             .ok_or_else(|| anyhow!("version の応答が数値でない"))
     }
 
@@ -123,6 +127,29 @@ impl Default for AnkiConnect {
     }
 }
 
+/// Convert plain text to an Anki HTML field while preserving line breaks.
+pub(crate) fn escape_field(text: &str) -> String {
+    let mut escaped = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(ch) = chars.next() {
+        match ch {
+            '&' => escaped.push_str("&amp;"),
+            '<' => escaped.push_str("&lt;"),
+            '>' => escaped.push_str("&gt;"),
+            '"' => escaped.push_str("&quot;"),
+            '\'' => escaped.push_str("&#39;"),
+            '\r' | '\n' => {
+                if ch == '\r' && chars.peek() == Some(&'\n') {
+                    chars.next();
+                }
+                escaped.push_str("<br>");
+            }
+            _ => escaped.push(ch),
+        }
+    }
+    escaped
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -160,6 +187,14 @@ mod tests {
             serde_json::from_slice(&body).unwrap()
         });
         (format!("http://{addr}"), handle)
+    }
+
+    #[test]
+    fn plain_text_keeps_unicode_and_escapes_html_and_line_breaks() {
+        assert_eq!(
+            escape_field("A & B < C > D \"quoted\" John's\r\n猫\rline\nend"),
+            "A &amp; B &lt; C &gt; D &quot;quoted&quot; John&#39;s<br>猫<br>line<br>end",
+        );
     }
 
     #[tokio::test]

@@ -8,7 +8,7 @@ pub type SegmentId = u64;
 pub enum SegmentStatus {
     /// ASR の途中経過。同じ id で後から差し替わる。
     Interim,
-    /// 確定。以後この id のテキストは変わらない。
+    /// Recognition has finalized. Optional refinement can still replace the text.
     Final,
 }
 
@@ -40,7 +40,7 @@ pub struct Segment {
     pub status: SegmentStatus,
     pub source_text: String,
     pub tokens: Vec<Token>,
-    /// エンジンごとに 0..n 件。retranslate は上書きではなく追加。
+    /// At most one translation per engine, ordered by last successful update.
     pub translations: Vec<Translation>,
     /// 直近の翻訳が失敗した理由。訳が付けば消える。
     pub translation_error: Option<String>,

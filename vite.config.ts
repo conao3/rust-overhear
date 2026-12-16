@@ -10,8 +10,8 @@ export default defineConfig({
     rollupOptions: {
       // 字幕バーは別ページ。クエリでの振り分けは配布ビルドで壊れる。
       input: {
-        main: resolve(__dirname, "index.html"),
-        caption: resolve(__dirname, "caption.html"),
+        main: resolve(import.meta.dirname, "index.html"),
+        caption: resolve(import.meta.dirname, "caption.html"),
       },
     },
   },

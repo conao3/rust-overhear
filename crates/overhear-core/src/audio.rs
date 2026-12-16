@@ -4,7 +4,7 @@
 //! `stream.capture.sink=true` を渡すと既定シンクの monitor に接続されるため、
 //! ブラウザ・プレイヤー・会議アプリのいずれが鳴らしていても拾える。
 
-use std::io::Read;
+use std::io::{ErrorKind, Read};
 use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -48,15 +48,15 @@ impl CaptureHandle {
         self.alive.load(Ordering::Relaxed)
     }
 
-    pub fn stop(mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+    pub fn stop(self) {
+        drop(self);
     }
 }
 
 impl Drop for CaptureHandle {
     fn drop(&mut self) {
         let _ = self.child.kill();
+        let _ = self.child.wait();
     }
 }
 
@@ -105,10 +105,11 @@ pub fn spawn(cfg: &CaptureConfig, tx: mpsc::UnboundedSender<Vec<i16>>) -> Result
                 Ok(0) => break,
                 Ok(n) => {
                     let samples = decode_pcm(&raw[..n], &mut pending);
-                    if tx.send(samples).is_err() {
+                    if !samples.is_empty() && tx.send(samples).is_err() {
                         break; // 受け手が落ちた
                     }
                 }
+                Err(err) if err.kind() == ErrorKind::Interrupted => continue,
                 Err(err) => {
                     tracing::warn!(?err, "pw-record の読み取りが失敗した");
                     break;

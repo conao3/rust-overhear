@@ -33,7 +33,7 @@ export function VocabList({
   const selectedIds =
     selected === "all"
       ? items.map((i) => i.id)
-      : Array.from(selected).map(String);
+      : items.filter((item) => selected.has(item.id)).map((item) => item.id);
 
   return (
     <div className="flex flex-col gap-3">
@@ -46,7 +46,9 @@ export function VocabList({
           Anki へ書き出す{selectedIds.length > 0 && ` (${selectedIds.length})`}
         </Button>
         <span className="text-xs text-ink-muted">{items.length} 語</span>
-        {message && <span className="text-xs text-amber-200">{message}</span>}
+        <span role="status" className="text-xs text-amber-200">
+          {message}
+        </span>
       </div>
 
       <GridList

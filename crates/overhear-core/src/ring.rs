@@ -6,8 +6,6 @@
 
 pub struct RingBuffer {
     buf: Vec<i16>,
-    /// 次に書き込む位置 (buf 上の index)。
-    write_pos: usize,
     /// これまでに push された総サンプル数。巻き戻らない。
     total: u64,
     sample_rate: u32,
@@ -15,10 +13,10 @@ pub struct RingBuffer {
 
 impl RingBuffer {
     pub fn new(sample_rate: u32, seconds: usize) -> Self {
+        assert!(sample_rate > 0, "sample rate must be positive");
         let capacity = sample_rate as usize * seconds;
         Self {
             buf: vec![0; capacity],
-            write_pos: 0,
             total: 0,
             sample_rate,
         }
@@ -37,22 +35,28 @@ impl RingBuffer {
     }
 
     pub fn total_ms(&self) -> u64 {
-        self.total * 1000 / self.sample_rate as u64
+        self.samples_to_ms(self.total)
     }
 
     pub fn buffered_ms(&self) -> u64 {
-        self.total.min(self.buf.len() as u64) * 1000 / self.sample_rate as u64
+        self.samples_to_ms(self.total.min(self.buf.len() as u64))
+    }
+
+    fn samples_to_ms(&self, samples: u64) -> u64 {
+        let ms = u128::from(samples) * 1000 / u128::from(self.sample_rate);
+        ms.min(u128::from(u64::MAX)) as u64
     }
 
     pub fn push(&mut self, data: &[i16]) {
         let cap = self.buf.len();
+        let start = self.total;
+        self.total += data.len() as u64;
         if cap == 0 {
             return;
         }
         // 1 回の push が容量を超える場合、保持するのは末尾だけだが、
         // total (絶対時間軸) は捨てた分も進める。ここを取り違えると
         // ASR が返す time_ms とリングバッファの位置がずれる。
-        let full_len = data.len() as u64;
         let kept = if data.len() > cap {
             &data[data.len() - cap..]
         } else {
@@ -60,7 +64,7 @@ impl RingBuffer {
         };
 
         // kept の先頭が置かれる絶対位置。
-        let start_abs = self.total + full_len - kept.len() as u64;
+        let start_abs = start + (data.len() - kept.len()) as u64;
         let begin = (start_abs % cap as u64) as usize;
         let first = (cap - begin).min(kept.len());
         self.buf[begin..begin + first].copy_from_slice(&kept[..first]);
@@ -68,20 +72,19 @@ impl RingBuffer {
             let rest = kept.len() - first;
             self.buf[..rest].copy_from_slice(&kept[first..]);
         }
-
-        self.total += full_len;
-        // 不変条件: write_pos == total % cap
-        self.write_pos = (self.total % cap as u64) as usize;
     }
 
     /// 指定区間をコピーして返す。既にリングから溢れていれば None。
     pub fn slice_ms(&self, start_ms: u64, end_ms: u64) -> Option<Vec<i16>> {
-        if end_ms <= start_ms {
+        if end_ms <= start_ms || self.buf.is_empty() {
             return None;
         }
-        let rate = self.sample_rate as u64;
-        let start = start_ms * rate / 1000;
-        let end = (end_ms * rate / 1000).min(self.total);
+        let to_samples = |ms: u64| {
+            let samples = u128::from(ms) * u128::from(self.sample_rate) / 1000;
+            samples.min(u128::from(self.total)) as u64
+        };
+        let start = to_samples(start_ms);
+        let end = to_samples(end_ms);
         if start >= end {
             return None;
         }
@@ -171,6 +174,23 @@ mod tests {
         assert_eq!(ring.total_ms(), 5500);
         assert_eq!(ring.buffered_ms(), 2000);
         assert_eq!(ring.slice_ms(3500, 5500).unwrap(), vec![3; 2000]);
+    }
+
+    #[test]
+    fn disabled_retention_still_advances_the_capture_clock() {
+        let mut ring = RingBuffer::new(1000, 0);
+        ring.push(&[7, 8, 9]);
+        assert_eq!(ring.total_ms(), 3);
+        assert_eq!(ring.buffered_ms(), 0);
+        assert_eq!(ring.slice_ms(0, 3), None);
+    }
+
+    #[test]
+    fn slices_clamp_to_current_audio_without_timestamp_overflow() {
+        let mut ring = RingBuffer::new(1000, 1);
+        ring.push(&[7, 8, 9]);
+        assert_eq!(ring.slice_ms(1, u64::MAX), Some(vec![8, 9]));
+        assert_eq!(ring.slice_ms(u64::MAX - 1, u64::MAX), None);
     }
 
     #[test]

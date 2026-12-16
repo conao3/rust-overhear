@@ -3,7 +3,7 @@
 //! ASR の Partial / Final を「同じ id の segment の更新」として表現するのが
 //! 肝で、two-pass ASR の差し替えもフロント側では通常の更新として扱える。
 
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result};
 use tokio::sync::{broadcast, mpsc, watch};
 
-use crate::anki::{AnkiConnect, AnkiNote, DEFAULT_DECK, DEFAULT_MODEL};
+use crate::anki::{AnkiConnect, AnkiNote, DEFAULT_DECK, DEFAULT_MODEL, escape_field};
 use crate::asr::whisper::WhisperRefiner;
 use crate::asr::{AsrEvent, AsrToken, Fed, Recognizer};
 use crate::audio::{self, CaptureConfig, CaptureHandle};
@@ -198,26 +198,25 @@ impl Overhear {
 
             tokio::task::spawn_blocking(move || {
                 let mut counters = FeedCounters::default();
-                while let Some(chunk) = audio_rx.blocking_recv() {
-                    // リングバッファには常に入れる。聞き直しは無音区間も
-                    // 含めて成立している必要がある。
-                    if let Ok(mut ring) = ring.lock() {
-                        ring.push(&chunk);
-                    }
-
+                while let Some(mut chunk) = audio_rx.blocking_recv() {
                     let muted = mute_until
                         .lock()
                         .ok()
                         .and_then(|g| *g)
                         .is_some_and(|until| Instant::now() < until);
+                    // Keep the clock running without retaining the playback audio.
+                    if muted {
+                        chunk.fill(0);
+                    }
+                    if let Ok(mut ring) = ring.lock() {
+                        ring.push(&chunk);
+                    }
 
                     // 静かな区間とミュート中は ASR を動かさない。ここが
                     // 待機時の CPU をほぼゼロにする。ゲート無効時も、ミュート中は
                     // 無音を送って時計を進める。
                     let pieces = if gate_enabled {
                         gate.admit(&chunk, muted)
-                    } else if muted {
-                        vec![vec![0i16; chunk.len()]]
                     } else {
                         vec![chunk]
                     };
@@ -314,13 +313,20 @@ impl Overhear {
         if let Ok(mut last) = self.last_speech.lock() {
             *last = Instant::now();
         }
-        self.upsert(segment.clone());
-        let _ = self.updates.send(segment.clone());
+        let id = segment.id;
+        let has_text = !segment.source_text.is_empty();
+        if let Ok(mut history) = self.segments.write() {
+            publish_recognition(
+                &mut history,
+                segment,
+                self.config.history_limit,
+                &self.updates,
+            );
+        }
 
-        if is_final && !segment.source_text.is_empty() {
-            self.refine_queue.push_if(segment.id, || {
-                self.refinement_enabled() && self.refinement_ready()
-            });
+        if is_final && has_text {
+            self.refine_queue
+                .push_if(id, || self.refinement_enabled() && self.refinement_ready());
         }
     }
 
@@ -328,13 +334,14 @@ impl Overhear {
     ///
     /// 前回の失敗の理由は消して配信する。画面はそれを見て「翻訳中」に戻る。
     pub fn request_translation(&self, id: SegmentId) {
-        if let Some(mut segment) = self.segment(id) {
-            if segment.translation_error.take().is_some() {
-                self.upsert(segment.clone());
-                let _ = self.updates.send(segment);
-            }
+        if self
+            .edit_segment(id, None, |segment| {
+                segment.translation_error.take().is_some()
+            })
+            .is_some()
+        {
+            self.translate_queue.push(id);
         }
-        self.translate_queue.push(id);
     }
 
     /// 翻訳待ちの件数。
@@ -518,18 +525,20 @@ impl Overhear {
         }
     }
 
-    fn upsert(&self, segment: Segment) {
-        let Ok(mut segments) = self.segments.write() else {
-            return;
-        };
-        if let Some(existing) = segments.iter_mut().find(|s| s.id == segment.id) {
-            *existing = segment;
-        } else {
-            segments.push_back(segment);
-            while segments.len() > self.config.history_limit {
-                segments.pop_front();
-            }
+    // Serialize changes and broadcasts under the same lock. A worker holding an
+    // old snapshot must never overwrite a newer revision or reinsert an evicted row.
+    fn edit_segment(
+        &self,
+        id: SegmentId,
+        expected_text: Option<&str>,
+        edit: impl FnOnce(&mut Segment) -> bool,
+    ) -> Option<Segment> {
+        let mut history = self.segments.write().ok()?;
+        let segment = matching_segment(&mut history, id, expected_text)?;
+        if edit(segment) {
+            let _ = self.updates.send(segment.clone());
         }
+        Some(segment.clone())
     }
 
     /// 音声の入出力ノードを列挙する。
@@ -633,7 +642,8 @@ impl Overhear {
     /// 履歴が汚れる。
     pub fn mute_for(&self, ms: u64) {
         if let Ok(mut guard) = self.mute_until.lock() {
-            *guard = Some(Instant::now() + Duration::from_millis(ms));
+            let until = Instant::now() + Duration::from_millis(ms);
+            *guard = Some(guard.map_or(until, |previous| previous.max(until)));
         }
     }
 
@@ -705,13 +715,22 @@ impl Overhear {
             }
         };
 
-        let mut updated = self.segment(id)?;
-        updated.tokens = words_from_text(&text, updated.start_ms, updated.end_ms);
-        updated.source_text = text;
-        updated.asr_engine = format!("{}+whisper", updated.asr_engine);
-        self.upsert(updated.clone());
-        let _ = self.updates.send(updated.clone());
-        Some(updated)
+        let mut needs_translation = false;
+        let updated = self.edit_segment(id, Some(&segment.source_text), |current| {
+            if current.source_text != text {
+                needs_translation = !current.translations.is_empty();
+                current.translations.clear();
+                current.translation_error = None;
+                current.tokens = words_from_text(&text, current.start_ms, current.end_ms);
+                current.source_text = text;
+            }
+            current.asr_engine = format!("{}+whisper", current.asr_engine);
+            true
+        });
+        if needs_translation && self.translators.default_id() != "none" {
+            self.translate_queue.push(id);
+        }
+        updated
     }
 
     /// whisper に渡す区間。前後に余白を取り、隣の segment に食い込む分は削る。
@@ -781,15 +800,20 @@ impl Overhear {
     /// 語彙を Anki へ送る。1 件ずつ失敗理由を返す。
     pub async fn export_to_anki(&self, ids: &[i64], deck: Option<&str>) -> AnkiExportResult {
         let deck = deck.unwrap_or(DEFAULT_DECK);
+        let mut seen = HashSet::new();
+        let ids: Vec<_> = ids.iter().copied().filter(|id| seen.insert(*id)).collect();
         let mut result = AnkiExportResult {
             exported: Vec::new(),
             failures: Vec::new(),
         };
 
+        if ids.is_empty() {
+            return result;
+        }
         if let Err(err) = self.anki.ensure_deck(deck).await {
             for id in ids {
                 result.failures.push(AnkiExportFailure {
-                    vocab_id: *id,
+                    vocab_id: id,
                     reason: err.to_string(),
                 });
             }
@@ -797,18 +821,18 @@ impl Overhear {
         }
 
         for id in ids {
-            let item = match self.vocab.get(*id) {
+            let item = match self.vocab.get(id) {
                 Ok(Some(item)) => item,
                 Ok(None) => {
                     result.failures.push(AnkiExportFailure {
-                        vocab_id: *id,
+                        vocab_id: id,
                         reason: "語彙が見つからない".into(),
                     });
                     continue;
                 }
                 Err(err) => {
                     result.failures.push(AnkiExportFailure {
-                        vocab_id: *id,
+                        vocab_id: id,
                         reason: err.to_string(),
                     });
                     continue;
@@ -818,7 +842,7 @@ impl Overhear {
             let note = AnkiNote {
                 deck: deck.to_string(),
                 model: DEFAULT_MODEL.to_string(),
-                front: item.lemma.clone(),
+                front: escape_field(&item.lemma),
                 back: build_back(&item),
                 audio_path: item.audio_path.clone(),
                 tags: vec!["overhear".to_string()],
@@ -858,17 +882,66 @@ impl Overhear {
         };
 
         // 失敗も行の更新として配信する。画面は「翻訳中」のまま待たない。
-        let mut updated = self.segment(id)?;
-        match result {
-            Ok(translation) => {
-                updated.translations.push(translation);
-                updated.translation_error = None;
-            }
-            Err(reason) => updated.translation_error = Some(reason),
+        let updated = if self.target_lang() == req.target_lang {
+            self.edit_segment(id, Some(&req.text), |current| {
+                apply_translation(current, result);
+                true
+            })
+        } else {
+            None
+        };
+        if updated.is_none() && engine_id.is_none() && self.segment(id).is_some() {
+            // The request was for an older source/target. Retry queued work on the
+            // current revision; an evicted row should never be put back.
+            self.translate_queue.push(id);
         }
-        self.upsert(updated.clone());
-        let _ = self.updates.send(updated.clone());
-        Some(updated)
+        updated
+    }
+}
+
+fn publish_recognition(
+    history: &mut VecDeque<Segment>,
+    mut segment: Segment,
+    limit: usize,
+    updates: &broadcast::Sender<Segment>,
+) {
+    if let Some(current) = matching_segment(history, segment.id, None) {
+        if current.source_text == segment.source_text {
+            segment.translations = std::mem::take(&mut current.translations);
+            segment.translation_error = current.translation_error.take();
+        }
+        *current = segment.clone();
+    } else {
+        history.push_back(segment.clone());
+        while history.len() > limit {
+            history.pop_front();
+        }
+    }
+    let _ = updates.send(segment);
+}
+
+fn matching_segment<'a>(
+    history: &'a mut VecDeque<Segment>,
+    id: SegmentId,
+    expected_text: Option<&str>,
+) -> Option<&'a mut Segment> {
+    history.iter_mut().find(|segment| {
+        segment.id == id && expected_text.is_none_or(|text| text == segment.source_text)
+    })
+}
+
+fn apply_translation(segment: &mut Segment, result: Result<crate::model::Translation, String>) {
+    match result {
+        Ok(translation) => {
+            // The UI keys and labels translations by engine. Replace in place
+            // logically, but keep the most recently translated result last for Anki.
+            segment
+                .translations
+                .retain(|t| t.engine_id != translation.engine_id);
+            segment.translations.push(translation);
+            segment.translation_error = None;
+        }
+        Err(reason) => segment.translation_error = Some(reason),
     }
 }
 
@@ -1036,21 +1109,22 @@ fn words_from_text(text: &str, start_ms: u64, end_ms: u64) -> Vec<Token> {
 
 /// Anki の裏面。語義・原文・訳をこの順で並べる。
 fn build_back(item: &VocabItem) -> String {
-    let mut parts = Vec::new();
-    if let Some(def) = &item.definition {
-        parts.push(def.clone());
+    let mut back = String::new();
+    if let Some(definition) = item.definition.as_deref().filter(|text| !text.is_empty()) {
+        back.push_str(&escape_field(definition));
+        back.push_str("<br><br>");
     }
-    parts.push(format!("<br><br>{}", item.sentence));
-    if let Some(tr) = &item.translation {
-        parts.push(format!("<br>{tr}"));
+    back.push_str(&escape_field(&item.sentence));
+    if let Some(translation) = item.translation.as_deref().filter(|text| !text.is_empty()) {
+        back.push_str("<br>");
+        back.push_str(&escape_field(translation));
     }
-    parts.join("")
+    back
 }
 
 /// ASR イベントを segment に畳む状態機械。
 struct SegmentBuilder {
     next_id: SegmentId,
-    current: Option<Segment>,
     asr_engine: &'static str,
     cant_keep_up_logged: Option<Instant>,
     cant_keep_up_suppressed: u64,
@@ -1062,7 +1136,6 @@ impl SegmentBuilder {
     fn new(asr_engine: &'static str) -> Self {
         Self {
             next_id: 1,
-            current: None,
             asr_engine,
             cant_keep_up_logged: None,
             cant_keep_up_suppressed: 0,
@@ -1093,18 +1166,14 @@ impl SegmentBuilder {
                 if text.is_empty() {
                     return None;
                 }
-                let segment = self.build(text, &tokens, SegmentStatus::Interim, &to_abs);
-                self.current = Some(segment.clone());
-                Some(segment)
+                Some(self.build(text, &tokens, SegmentStatus::Interim, &to_abs))
             }
             AsrEvent::Final { text, tokens } => {
                 if text.is_empty() {
-                    self.current = None;
                     return None;
                 }
                 let segment = self.build(text, &tokens, SegmentStatus::Final, &to_abs);
                 // 次の Partial は新しい id で始まる。
-                self.current = None;
                 self.next_id += 1;
                 Some(segment)
             }
@@ -1138,12 +1207,7 @@ impl SegmentBuilder {
             status,
             source_text: text,
             tokens: merge_words(tokens, to_abs),
-            translations: self
-                .current
-                .as_ref()
-                .filter(|c| c.id == self.next_id)
-                .map(|c| c.translations.clone())
-                .unwrap_or_default(),
+            translations: Vec::new(),
             translation_error: None,
             asr_engine: self.asr_engine.to_string(),
         }
@@ -1213,6 +1277,107 @@ mod tests {
         assert_eq!(words[0].start_ms, 1680);
         assert_eq!(words[1].start_ms, 2480);
         assert_eq!(words[1].index, 1);
+    }
+
+    fn example_segment(id: SegmentId, text: &str) -> Segment {
+        Segment {
+            id,
+            start_ms: 10,
+            end_ms: 20,
+            status: SegmentStatus::Final,
+            source_text: text.into(),
+            tokens: Vec::new(),
+            translations: Vec::new(),
+            translation_error: None,
+            asr_engine: "mock".into(),
+        }
+    }
+
+    fn translation(engine_id: &str, text: &str) -> crate::model::Translation {
+        crate::model::Translation {
+            engine_id: engine_id.into(),
+            text: text.into(),
+            target_lang: "ja".into(),
+            fallback_from: None,
+        }
+    }
+
+    #[test]
+    fn unchanged_recognition_keeps_translations_but_stale_updates_are_rejected() {
+        let (updates, mut subscriber) = broadcast::channel(8);
+        let mut history = VecDeque::new();
+        let mut original = example_segment(1, "First draft.");
+        apply_translation(
+            &mut original,
+            Ok(translation("mock-a", "First translation.")),
+        );
+        publish_recognition(&mut history, original, 1, &updates);
+        publish_recognition(
+            &mut history,
+            example_segment(1, "First draft."),
+            1,
+            &updates,
+        );
+        assert_eq!(history[0].translations[0].text, "First translation.");
+        publish_recognition(
+            &mut history,
+            example_segment(1, "Corrected sentence."),
+            1,
+            &updates,
+        );
+        assert!(history[0].translations.is_empty());
+        assert!(matching_segment(&mut history, 1, Some("First draft.")).is_none());
+        assert!(matching_segment(&mut history, 1, Some("Corrected sentence.")).is_some());
+        publish_recognition(
+            &mut history,
+            example_segment(2, "Next sentence."),
+            1,
+            &updates,
+        );
+        assert!(matching_segment(&mut history, 1, None).is_none());
+        assert_eq!(subscriber.try_recv().unwrap().id, 1);
+        assert_eq!(subscriber.try_recv().unwrap().translations.len(), 1);
+        assert!(subscriber.try_recv().unwrap().translations.is_empty());
+        assert_eq!(subscriber.try_recv().unwrap().id, 2);
+    }
+
+    #[test]
+    fn retry_replaces_the_same_engine_and_clears_the_error() {
+        let mut segment = example_segment(1, "Example");
+        apply_translation(&mut segment, Ok(translation("mock-a", "old")));
+        apply_translation(&mut segment, Ok(translation("mock-b", "other")));
+        apply_translation(&mut segment, Err("temporary error".into()));
+        apply_translation(&mut segment, Ok(translation("mock-a", "new")));
+        assert_eq!(
+            segment
+                .translations
+                .iter()
+                .map(|t| t.text.as_str())
+                .collect::<Vec<_>>(),
+            ["other", "new"]
+        );
+        assert!(segment.translation_error.is_none());
+    }
+
+    #[test]
+    fn anki_back_escapes_each_field_and_avoids_a_blank_intro() {
+        let mut item = VocabItem {
+            id: 1,
+            lemma: "sound".into(),
+            surface: "Sound".into(),
+            sentence: "A & B".into(),
+            translation: Some("A < B".into()),
+            definition: Some("what you hear".into()),
+            audio_path: None,
+            created_at: String::new(),
+            anki_note_id: None,
+        };
+        assert_eq!(
+            build_back(&item),
+            "what you hear<br><br>A &amp; B<br>A &lt; B"
+        );
+        item.definition = None;
+        assert_eq!(build_back(&item), "A &amp; B<br>A &lt; B");
     }
 
     #[test]

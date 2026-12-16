@@ -9,6 +9,7 @@ import { useMemo } from "react";
 
 import { TranslateAction } from "./components/TranslateAction";
 import { SegmentWords } from "./components/SegmentWords";
+import { insertRecentSegment } from "./lib/history";
 import { SEGMENTS, SEGMENT_UPDATES, TRANSLATION_ENGINES } from "./lib/queries";
 import { useTranslationRequests } from "./lib/translation";
 import type { Segment, TranslationEngineInfo } from "./lib/types";
@@ -42,8 +43,8 @@ export function CaptionWindow() {
         { query: SEGMENTS, variables: { limit: RECENT_LIMIT } },
         (prev) => {
           const list = prev?.segments ?? [];
-          if (list.some((s) => s.id === segment.id)) return prev;
-          return { segments: [...list, segment].slice(-RECENT_LIMIT) };
+          const segments = insertRecentSegment(list, segment, RECENT_LIMIT);
+          return segments === list ? prev : { segments };
         },
       );
     },

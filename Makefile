@@ -16,13 +16,14 @@ dev-web: install
 
 .PHONY: build
 build: install
-	cargo build --workspace
 	pnpm build
+	cargo build --workspace
 
 .PHONY: test
 test:
 	cargo test --workspace
-	npx tsc --noEmit
+	pnpm exec tsc --noEmit
+	pnpm test
 
 .PHONY: fmt
 fmt:

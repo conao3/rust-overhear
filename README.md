@@ -335,6 +335,10 @@ CPU 推論 (Core Ultra 5 225U、`num_thread` 8) で字幕 1 行の英→日に�
 
 スタジオの字幕と履歴では、辞書から語彙を保存できる。保存時に表示中の原文・単語とサーバの字幕を照合し、whisper の補正などで変わっていたら、辞書を開き直すよう案内する。
 
+### Search recent subtitles
+
+In the Studio's History tab, use **Search history** to filter the rows already shown there. Search matches the original subtitles and available translations, ignoring letter case and full-width variants. Every space-separated term must match. Clear the field to see all recent rows again. Search does not store captions or query a remote service.
+
 ## Anki への書き出し
 
 <img src="images/vocab.png" alt="語彙タブ。保存した 3 語の語義と文" width="834">

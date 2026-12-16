@@ -38,8 +38,12 @@ export class AudioUnavailableError extends Error {}
  * `<audio src>` は Authorization ヘッダを付けられないので、fetch で取ってから
  * 再生する。トークンを URL のクエリに載せない方針。
  */
-export async function fetchAudioObjectUrl(path: string): Promise<string> {
+export async function fetchAudioObjectUrl(
+  path: string,
+  signal?: AbortSignal,
+): Promise<string> {
   const res = await fetch(audioUrl(path), {
+    signal,
     headers: endpoint.token
       ? { Authorization: `Bearer ${endpoint.token}` }
       : {},

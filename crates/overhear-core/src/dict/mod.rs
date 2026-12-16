@@ -118,10 +118,14 @@ impl DictionaryRegistry {
 
     /// 登録順に引き、見つかったものを全部返す。
     pub fn lookup(&self, surface: &str) -> Vec<DictEntry> {
+        let surface = normalize_surface(surface);
+        if surface.is_empty() {
+            return Vec::new();
+        }
         let direct: Vec<Vec<DictEntry>> = self
             .dictionaries
             .iter()
-            .map(|d| d.lookup(surface))
+            .map(|d| d.lookup(&surface))
             .collect();
         let mut lemmas = Vec::new();
         for entry in direct.iter().flatten() {
@@ -169,7 +173,7 @@ impl Default for DictionaryRegistry {
 pub fn normalize_surface(surface: &str) -> String {
     let trimmed = surface
         .replace(['’', '‘'], "'")
-        .trim_matches(|c: char| !c.is_alphanumeric() && c != '-' && c != '\'')
+        .trim_matches(|c: char| !c.is_alphanumeric())
         .to_lowercase();
     trimmed
         .strip_suffix("'s")
@@ -228,6 +232,9 @@ mod tests {
         assert_eq!(normalize_surface("well-known"), "well-known");
         assert_eq!(normalize_surface("“Dog’s,”"), "dog");
         assert_eq!(normalize_surface("don’t"), "don't");
+        assert_eq!(normalize_surface("‘Don’t!’"), "don't");
+        assert_eq!(normalize_surface("dogs’"), "dogs");
+        assert_eq!(normalize_surface("— - ''"), "");
     }
 
     #[test]
@@ -281,7 +288,8 @@ mod tests {
             Arc::new(TestDictionary("japanese")),
             Arc::new(TestDictionary("english")),
         ]);
-        let entries = dictionaries.lookup("went");
+        let entries = dictionaries.lookup("‘WENT!’");
+        assert!(dictionaries.lookup("---").is_empty());
         assert_eq!(
             entries
                 .iter()
