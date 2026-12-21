@@ -38,8 +38,8 @@
               ejdict = final.fetchzip {
                 name = "ejdic-hand";
                 stripRoot = false;
-                url = "https://github.com/kujirahand/EJDict/releases/download/v2.0.1/ejdic-hand-txt.zip";
-                hash = "sha256-vw9Qs3p01MTsi+VZ320/Sd+/IMibqtc7JEHiC9GjYzI=";
+                url = "https://github.com/kujirahand/EJDict/releases/download/v2.1.0/ejdic-hand-txt.zip";
+                hash = "sha256-x8SSHNNCQooNyclNbjGc6I9BJijGGJz19hvl7x07D3A=";
               };
 
               ipa-us = final.fetchurl {
