@@ -22,7 +22,7 @@
             let
               overhearNodejs = prev.nodejs_latest;
               overhearPnpm = prev.pnpm.override { nodejs-slim = prev.nodejs-slim_latest; };
-              rustToolchain = prev.rust-bin.stable.latest.default;
+              rustToolchain = prev.rust-bin.fromRustupToolchainFile ./rust-toolchain.toml;
 
               # april-asr の学習済みモデル。livecaptions の overlay
               # (nixos-configuration) と同じ URL / hash を使うため、既に store に

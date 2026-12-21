@@ -12,7 +12,7 @@
     "tauri": "tauri"
   },
   "dependencies": {
-    "@apollo/client": "^4.3.11",
+    "@apollo/client": "^4.3.12",
     "graphql": "^17.1.0",
     "graphql-ws": "^6.5.0",
     "react": "^19.3.1",
@@ -22,12 +22,12 @@
   "devDependencies": {
     "@tailwindcss/vite": "^4.3.5",
     "@tauri-apps/cli": "^2.13.1",
-    "@types/react": "^19.3.3",
+    "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.1",
     "tailwindcss": "^4.3.5",
-    "typescript": "~7.0.2",
-    "vite": "^8.4.2",
-    "ws": "^8.23.2"
+    "typescript": "~7.1.2",
+    "vite": "^8.4.4",
+    "ws": "^8.23.4"
   }
 }
