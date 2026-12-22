@@ -6,8 +6,8 @@
 //!
 //! ウィンドウは 2 枚。
 //!
-//! - `caption` — 常時最前面・枠なしの字幕バー。動画の上に重ねて使う
-//! - `main`   — 履歴・語彙・設定を操作するスタジオ
+//! - `caption` - 常時最前面/枠なしの字幕バー。動画の上に重ねて使う
+//! - `main`   - 履歴/語彙/設定を操作するスタジオ
 
 mod autostart;
 mod caption_visibility;
@@ -29,10 +29,10 @@ const CAPTION_WIDTH_RATIO: f64 = 0.72;
 /// 画面下端からの余白。
 const CAPTION_BOTTOM_MARGIN: f64 = 64.0;
 
-/// 常時最前面・枠なしの字幕バーを画面下部に貼る。
+/// 常時最前面/枠なしの字幕バーを画面下部に貼る。
 fn build_caption_window(app: &AppHandle, script: &str) -> Result<WebviewWindow> {
     let window = WebviewWindowBuilder::new(app, "caption", WebviewUrl::App("caption.html".into()))
-        .title("overhear — 字幕")
+        .title("overhear - 字幕")
         .inner_size(960.0, CAPTION_HEIGHT)
         .decorations(false)
         .always_on_top(true)
@@ -66,7 +66,7 @@ fn window_state_flags() -> StateFlags {
     StateFlags::POSITION | StateFlags::SIZE | StateFlags::MAXIMIZED
 }
 
-/// 動かした・大きさを変えたら、落ち着いたところでディスクへ書く。
+/// 動かした/大きさを変えたら、落ち着いたところでディスクへ書く。
 ///
 /// プラグインが書くのは正常終了のときだけで、ログアウトやシグナルで
 /// 終わると動かした位置が残らない。

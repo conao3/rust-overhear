@@ -65,7 +65,7 @@ pub trait Translator: Send + Sync {
     fn id(&self) -> &'static str;
     fn display_name(&self) -> &str;
     fn capabilities(&self) -> TranslatorCapabilities;
-    /// 資格情報・接続先が揃っているか。UI の選択肢の活性/非活性に使う。
+    /// 資格情報/接続先が揃っているか。UI の選択肢の活性/非活性に使う。
     async fn availability(&self) -> Availability;
     async fn translate(&self, req: &TranslateRequest) -> Result<String, TranslateError>;
     /// 初回の翻訳が遅れないよう、モデルの読み込み等を先に済ませる。

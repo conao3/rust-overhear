@@ -396,7 +396,7 @@ mod tests {
     #[test]
     fn resolves_inflections() {
         let Some(wn) = wordnet() else { return };
-        // 複数形・過去形・例外リストのいずれも原形に解ける
+        // 複数形/過去形/例外リストのいずれも原形に解ける
         assert_eq!(wn.lookup("dogs")[0].lemma, "dog");
         assert!(wn.lookup("running").iter().any(|e| e.lemma == "run"));
         assert!(wn.lookup("children").iter().any(|e| e.lemma == "child"));

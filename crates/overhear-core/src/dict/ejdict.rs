@@ -357,7 +357,7 @@ mod tests {
              am\tbe動詞の一人称単数\n\
              lab\t実験室(laboratory)\n\
              salt\t〈U〉『塩』,食塩 / 塩の\n\
-             sat\tsitの過去・過去分詞\n\
+             sat\tsitの過去\u{30fb}過去分詞\n\
              NASA\tアメリカ航空宇宙局\n",
         );
         assert_eq!(
@@ -370,7 +370,7 @@ mod tests {
         );
         assert_eq!(definitions(&dictionary, "lab")[0], "実験室(laboratory)");
         assert_eq!(definitions(&dictionary, "am")[0], "be動詞の一人称単数");
-        assert_eq!(definitions(&dictionary, "sat")[0], "sitの過去・過去分詞");
+        assert_eq!(definitions(&dictionary, "sat")[0], "sitの過去\u{30fb}過去分詞");
         assert_eq!(definitions(&dictionary, "nasa"), ["アメリカ航空宇宙局"]);
     }
 
@@ -414,7 +414,7 @@ mod tests {
              Mediterranean\t=Mediterranean Sea / 地中海地方\n\
              plough,plow\t=plow / 『すき』\n\
              scientist\t『科学者』,自然科学者\n\
-             storey,story\t=story (家・建物の)階,階層 / 〈C〉『話』,実話\n\
+             storey,story\t=story (家\u{30fb}建物の)階,階層 / 〈C〉『話』,実話\n\
              WASP,Wasp\tワスプ\n\
              wasp\tスズメバチ\n",
         );
@@ -429,7 +429,7 @@ mod tests {
         assert_eq!(definitions(&dictionary, "plough"), ["=plow", "『すき』"]);
         assert_eq!(
             definitions(&dictionary, "story"),
-            ["〈C〉『話』,実話", "=story (家・建物の)階,階層"]
+            ["〈C〉『話』,実話", "=story (家\u{30fb}建物の)階,階層"]
         );
         assert_eq!(
             definitions(&dictionary, "scientist"),

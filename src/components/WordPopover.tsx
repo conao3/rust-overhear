@@ -21,7 +21,7 @@ import type { DictEntry, Segment, Token } from "../lib/types";
 
 type Props = {
   token: Token;
-  /** 表示する語。大文字・小文字を整えたもの。辞書は `token.surface` で引く。 */
+  /** 表示する語。大文字/小文字を整えたもの。辞書は `token.surface` で引く。 */
   label: string;
   segment: Segment;
   triggerRef: RefObject<Element | null>;

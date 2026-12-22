@@ -7,13 +7,11 @@ import tempfile
 import time
 
 parser = argparse.ArgumentParser(description="Nix のキャッシュ境界と変更後のビルド時間を検証する")
-parser.add_argument("--build", action="store_true", help="Rust / UI の変更版もビルドして時間を測る")
+parser.add_argument("--build", action="store_true", help="Build modified snapshots to measure duration")
+parser.add_argument("--output-dir", type=pathlib.Path, default=None, help="Output directory for logs")
 args = parser.parse_args()
 repo = pathlib.Path(__file__).resolve().parents[1]
-common = subprocess.check_output(
-    ["git", "rev-parse", "--path-format=absolute", "--git-common-dir"], cwd=repo, text=True
-).strip()
-scratch = pathlib.Path(common).parent / ".claude-dev" / "scratch" / "build-cache"
+scratch = args.output_dir or (pathlib.Path(tempfile.gettempdir()) / "overhear-build-cache")
 scratch.mkdir(parents=True, exist_ok=True)
 run = pathlib.Path(tempfile.mkdtemp(prefix="benchmark-", dir=scratch))
 snapshot = run / "source"

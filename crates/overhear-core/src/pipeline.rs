@@ -45,7 +45,7 @@ const PAUSE_TRANSLATE_MS: u64 = 1500;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EngineChoice {
-    /// april-asr (既定)。低遅延・英語。
+    /// april-asr (既定)。低遅延/英語。
     April,
     /// モデル無しで動かす擬似エンジン。
     Mock,
@@ -79,7 +79,7 @@ impl Default for RuntimeConfig {
 
 /// パイプラインが使う外部サービス一式。
 ///
-/// 翻訳・辞書・語彙ストア・Anki はいずれも差し替え可能な境界なので、
+/// 翻訳/辞書/語彙ストア/Anki はいずれも差し替え可能な境界なので、
 /// まとめて渡して `Overhear` 本体の引数が増えないようにしてある。
 pub struct Services {
     pub translators: Arc<TranslatorRegistry>,
@@ -772,7 +772,7 @@ impl Overhear {
 
     /// segment の 1 語を語彙ストアへ保存する。
     ///
-    /// 保存時点の文・訳・語義・音声を焼き付けるので、後から segment が
+    /// 保存時点の文/訳/語義/音声を焼き付けるので、後から segment が
     /// 履歴から溢れても、リングバッファから音声が消えても残る。
     pub fn save_vocab(
         &self,
@@ -1121,7 +1121,7 @@ fn words_from_text(text: &str, start_ms: u64, end_ms: u64) -> Vec<Token> {
         .collect()
 }
 
-/// Anki の裏面。語義・原文・訳をこの順で並べる。
+/// Anki の裏面。語義/原文/訳をこの順で並べる。
 fn build_back(item: &VocabItem) -> String {
     let mut back = String::new();
     if let Some(definition) = item.definition.as_deref().filter(|text| !text.is_empty()) {

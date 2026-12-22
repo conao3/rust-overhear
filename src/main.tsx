@@ -1,4 +1,4 @@
-/** スタジオ (履歴・語彙・設定) のエントリ。字幕バーは caption.tsx。 */
+/** スタジオ (履歴/語彙/設定) のエントリ。字幕バーは caption.tsx。 */
 import { ApolloProvider } from "@apollo/client/react";
 import React from "react";
 import ReactDOM from "react-dom/client";

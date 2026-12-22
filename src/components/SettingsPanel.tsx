@@ -236,7 +236,7 @@ export function SettingsPanel() {
           className="text-xs leading-relaxed text-ink-muted"
         >
           発話後に音声をもう一度解析して、字幕の単語や句読点を補正します。
-          オンにするとCPU使用量が増えます。オフでも即時字幕・辞書・聞き直しは使えます。
+          オンにするとCPU使用量が増えます。オフでも即時字幕/辞書/聞き直しは使えます。
           設定は次回の起動にも引き継がれます。
         </p>
         {startingRefinement && (
@@ -251,7 +251,7 @@ export function SettingsPanel() {
         )}
         {(refinementMutationError || prefs.refinementError) && (
           <p role="alert" className="text-xs text-amber-300">
-            精度補正を変更・実行できませんでした:{" "}
+            精度補正を変更/実行できませんでした:{" "}
             {refinementMutationError?.message ?? prefs.refinementError}
           </p>
         )}

@@ -1,6 +1,6 @@
 //! 辞書のストラテジー。
 //!
-//! 翻訳・ASR と同じく 1 本のトレイトの背後に隠す。英英 (WordNet) の他に
+//! 翻訳\u{30fb}ASR と同じく 1 本のトレイトの背後に隠す。英英 (WordNet) の他に
 //! 英和や Yomitan 形式を足すときも、実装とレジストリ登録だけで済ませる。
 
 use std::sync::Arc;
@@ -234,7 +234,7 @@ mod tests {
         assert_eq!(normalize_surface("don’t"), "don't");
         assert_eq!(normalize_surface("‘Don’t!’"), "don't");
         assert_eq!(normalize_surface("dogs’"), "dogs");
-        assert_eq!(normalize_surface("— - ''"), "");
+        assert_eq!(normalize_surface("\u{2014} - ''"), "");
     }
 
     #[test]

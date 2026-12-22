@@ -15,7 +15,7 @@ pub mod whisper;
 pub struct AsrToken {
     /// エンジンが返した生のトークン。april-asr は語頭を先頭の空白で表す。
     pub raw: String,
-    /// 表示・辞書引き用に trim した語。
+    /// 表示/辞書引き用に trim した語。
     pub surface: String,
     pub logprob: f32,
     pub word_boundary: bool,

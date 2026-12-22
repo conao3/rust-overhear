@@ -21,7 +21,7 @@ pub use pipeline::{EngineChoice, Overhear, RuntimeConfig};
 
 use std::path::PathBuf;
 
-/// 語彙・音声・設定の置き場所。
+/// 語彙/音声/設定の置き場所。
 ///
 /// `OVERHEAR_DATA_DIR` → `$XDG_DATA_HOME/overhear` → `~/.local/share/overhear` の順に決める。
 pub fn data_dir() -> anyhow::Result<PathBuf> {

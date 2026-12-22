@@ -152,7 +152,7 @@ fn without_leading_english(text: &str) -> &str {
     if (english.contains(' ') || english.starts_with('='))
         && !translation.starts_with(|c| c == '{' || ('\u{3040}'..='\u{309f}').contains(&c))
     {
-        translation.trim_start_matches('・')
+        translation.trim_start_matches('\u{30fb}')
     } else {
         text
     }
@@ -274,8 +274,8 @@ mod tests {
     fn short_gloss_drops_english_before_the_translation() {
         for (definition, expected) in [
             ("United States of America アメリカ合衆国", "アメリカ合衆国"),
-            ("=story (家・建物の)階", "階"),
-            ("prisoner of war・戦争捕虜", "戦争捕虜"),
+            ("=story (家\u{30fb}建物の)階", "階"),
+            ("prisoner of war\u{30fb}戦争捕虜", "戦争捕虜"),
             ("Women's Army Corps 陸軍婦人部隊", "陸軍婦人部隊"),
             ("Great Britainの古代ローマ名", "Great Britai…"),
             ("pick upすること", "pick upすること"),

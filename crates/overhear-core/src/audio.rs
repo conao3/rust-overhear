@@ -2,7 +2,7 @@
 //!
 //! MVP は `pw-record` を subprocess として起動し、stdout の raw PCM を読む。
 //! `stream.capture.sink=true` を渡すと既定シンクの monitor に接続されるため、
-//! ブラウザ・プレイヤー・会議アプリのいずれが鳴らしていても拾える。
+//! ブラウザ/プレイヤー/会議アプリのいずれが鳴らしていても拾える。
 
 use std::io::{ErrorKind, Read};
 use std::process::{Child, Command, Stdio};

@@ -286,7 +286,7 @@ impl MutationRoot {
 
     /// segment の 1 語を語彙ストアへ保存する。
     ///
-    /// 保存時点の文・訳・語義・音声を焼き付けるので、後から segment が
+    /// 保存時点の文/訳/語義/音声を焼き付けるので、後から segment が
     /// 消えても残る。
     async fn save_vocab(
         &self,
