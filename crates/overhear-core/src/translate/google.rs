@@ -149,7 +149,7 @@ mod tests {
         });
 
         let keys = ApiKeys::load(Box::new(MemoryBackend::default()), &[]).unwrap();
-        keys.set("google", "super-secret-key").unwrap();
+        keys.set("google", Some("super-secret-key")).unwrap();
         let translator = GoogleTranslator::with_endpoint(
             Arc::new(keys),
             format!("http://{addr}/language/translate/v2"),
@@ -179,7 +179,7 @@ mod tests {
         drop(listener);
 
         let keys = ApiKeys::load(Box::new(MemoryBackend::default()), &[]).unwrap();
-        keys.set("google", "super-secret-key").unwrap();
+        keys.set("google", Some("super-secret-key")).unwrap();
         let translator = GoogleTranslator::with_endpoint(
             Arc::new(keys),
             format!("http://{addr}/translate?key=super-secret-key"),
