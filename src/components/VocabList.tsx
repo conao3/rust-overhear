@@ -1,20 +1,25 @@
 /**
- * 保存した語彙。選んで Anki へ書き出す。
+ * Saved vocabulary list with multi-select Anki export and incremental loading.
  *
- * 行の中にボタンを置き、複数選択もするため GridList を使う。
+ * Uses `GridList` so per-row delete buttons coexist with multi-row selection.
  */
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   Button,
   GridList,
   GridListItem,
-  Selection,
+  type Selection,
 } from "react-aria-components";
 
 import type { VocabItem } from "../lib/types";
+import { pruneVocabSelection, resolveSelectedVocabIds } from "../lib/vocab";
 
 type Props = {
   items: VocabItem[];
+  totalCount?: number;
+  hasMore?: boolean;
+  loadingMore?: boolean;
+  onLoadMore?: () => void;
   onExport: (ids: string[]) => void;
   onRemove: (id: string) => void;
   exporting?: boolean;
@@ -23,6 +28,10 @@ type Props = {
 
 export function VocabList({
   items,
+  totalCount,
+  hasMore,
+  loadingMore,
+  onLoadMore,
   onExport,
   onRemove,
   exporting,
@@ -30,10 +39,14 @@ export function VocabList({
 }: Props) {
   const [selected, setSelected] = useState<Selection>(new Set());
 
-  const selectedIds =
-    selected === "all"
-      ? items.map((i) => i.id)
-      : items.filter((item) => selected.has(item.id)).map((item) => item.id);
+  useEffect(() => {
+    setSelected((prev) => pruneVocabSelection(items, prev));
+  }, [items]);
+
+  const selectedIds = resolveSelectedVocabIds(items, selected);
+  const effectiveTotal =
+    totalCount !== undefined ? Math.max(totalCount, items.length) : items.length;
+  const remaining = Math.max(0, effectiveTotal - items.length);
 
   return (
     <div className="flex flex-col gap-3">
@@ -45,7 +58,11 @@ export function VocabList({
         >
           Anki へ書き出す{selectedIds.length > 0 && ` (${selectedIds.length})`}
         </Button>
-        <span className="text-xs text-ink-muted">{items.length} 語</span>
+        <span className="text-xs text-ink-muted">
+          {effectiveTotal > items.length
+            ? `${items.length} / ${effectiveTotal} 語`
+            : `${items.length} 語`}
+        </span>
         <span role="status" className="text-xs text-amber-200">
           {message}
         </span>
@@ -101,12 +118,9 @@ export function VocabList({
               <Button
                 className="shrink-0 rounded bg-white/10 px-2 py-1 text-xs outline-none data-[focus-visible]:ring-2 data-[focus-visible]:ring-accent data-[hovered]:bg-white/20"
                 onPress={() => {
-                  setSelected((prev) => {
-                    if (prev === "all" || !prev.has(item.id)) return prev;
-                    const next = new Set(prev);
-                    next.delete(item.id);
-                    return next;
-                  });
+                  setSelected((prev) =>
+                    pruneVocabSelection(items, prev, item.id),
+                  );
                   onRemove(item.id);
                 }}
               >
@@ -116,6 +130,22 @@ export function VocabList({
           </GridListItem>
         )}
       </GridList>
+
+      {hasMore && onLoadMore && (
+        <div className="flex justify-center pt-1">
+          <Button
+            isDisabled={loadingMore}
+            className="rounded bg-white/10 px-4 py-1.5 text-sm outline-none data-[disabled]:opacity-50 data-[focus-visible]:ring-2 data-[focus-visible]:ring-accent data-[hovered]:bg-white/20"
+            onPress={onLoadMore}
+          >
+            {loadingMore
+              ? "読み込み中…"
+              : remaining > 0
+                ? `さらに読み込む (残り ${remaining} 語)`
+                : "さらに読み込む"}
+          </Button>
+        </div>
+      )}
     </div>
   );
 }

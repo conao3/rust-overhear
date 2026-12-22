@@ -6,7 +6,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "test": "node --test scripts/test-history.mjs scripts/test-casing.mjs scripts/test-config.mjs",
+    "test": "node --test scripts/test-history.mjs scripts/test-casing.mjs scripts/test-config.mjs scripts/test-caption-pin.mjs scripts/test-vocab.mjs",
     "build": "tsc && vite build",
     "preview": "vite preview",
     "tauri": "tauri"

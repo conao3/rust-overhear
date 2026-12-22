@@ -1,8 +1,8 @@
 /**
- * 発話の履歴。行ごとに聞き直しと翻訳 (訳が無ければ訳す、あれば引き直す) ができる。
+ * Subtitle history list with per-row audio replay and translation controls.
  *
- * 行の中にボタンを置くため ListBox ではなく GridList を使う
- * (GridList は行内のフォーカス可能な要素を扱える)。
+ * Uses `GridList` rather than `ListBox` so interactive buttons inside rows
+ * participate properly in keyboard navigation and focus management.
  */
 import { memo } from "react";
 import { Button, GridList, GridListItem } from "react-aria-components";
@@ -22,6 +22,7 @@ type Props = {
   canTranslate: boolean;
   onSaveWord: (segment: Segment, token: Token) => Promise<void>;
   savingWord: boolean;
+  onPinChange?: (rowId: string, pinned: Segment | null) => void;
 };
 
 export const SegmentHistory = memo(
@@ -36,6 +37,7 @@ export const SegmentHistory = memo(
     canTranslate,
     onSaveWord,
     savingWord,
+    onPinChange,
   }: Props) {
     return (
       <GridList
@@ -50,6 +52,7 @@ export const SegmentHistory = memo(
           onPlay,
           onTranslate,
           onRetranslate,
+          onPinChange,
         ]}
         className="flex flex-col gap-2 outline-none"
         renderEmptyState={() => (
@@ -77,6 +80,11 @@ export const SegmentHistory = memo(
                     segment={segment}
                     onSaveWord={onSaveWord}
                     savingWord={savingWord}
+                    onPinChange={
+                      onPinChange
+                        ? (pinned) => onPinChange(segment.id, pinned)
+                        : undefined
+                    }
                   />
                 </p>
                 {segment.translations.map((t) => (
@@ -143,5 +151,6 @@ export const SegmentHistory = memo(
     prev.isTranslating === next.isTranslating &&
     prev.canTranslate === next.canTranslate &&
     prev.onSaveWord === next.onSaveWord &&
-    prev.savingWord === next.savingWord,
+    prev.savingWord === next.savingWord &&
+    prev.onPinChange === next.onPinChange,
 );

@@ -9,6 +9,7 @@ import { EnginePicker } from "./components/EnginePicker";
 import { SegmentHistory } from "./components/SegmentHistory";
 import { SettingsPanel } from "./components/SettingsPanel";
 import { VocabList } from "./components/VocabList";
+import { selectStudioView } from "./lib/captionPin";
 import {
   AudioUnavailableError,
   fetchAudioObjectUrl,
@@ -40,6 +41,12 @@ import type {
   TranslationEngineInfo,
   VocabItem,
 } from "./lib/types";
+import {
+  VOCAB_PAGE_SIZE,
+  hasMoreVocab,
+  mergeVocabPages,
+  nextVocabOffset,
+} from "./lib/vocab";
 
 const HISTORY_LIMIT = 50;
 
@@ -49,6 +56,11 @@ export function App() {
   const objectUrlRef = useRef<string | null>(null);
   const playbackRequest = useRef<AbortController | null>(null);
   const [historySearch, setHistorySearch] = useState("");
+  const [pinnedCaption, setPinnedCaption] = useState<Segment | null>(null);
+  const [pinnedHistory, setPinnedHistory] = useState<{
+    rowId: string;
+    segment: Segment;
+  } | null>(null);
 
   useEffect(() => {
     const audio = audioRef.current;
@@ -79,9 +91,19 @@ export function App() {
     AUDIO_DEVICES,
   );
   const [setCaptureDevice] = useMutation(SET_CAPTURE_DEVICE);
-  const { data: vocabData, refetch: refetchVocab } = useQuery<{
+  const {
+    data: vocabData,
+    client: apolloClient,
+    refetch: refetchFirstVocabPage,
+  } = useQuery<{
     vocab: VocabItem[];
-  }>(VOCAB, { variables: { limit: 200 } });
+    vocabCount: number;
+  }>(VOCAB, { variables: { limit: VOCAB_PAGE_SIZE, offset: 0 } });
+  const [extraVocabPages, setExtraVocabPages] = useState<VocabItem[][]>([]);
+  const extraPageCountRef = useRef(0);
+  extraPageCountRef.current = extraVocabPages.length;
+  const [loadingMoreVocab, setLoadingMoreVocab] = useState(false);
+
   const [saveVocab, { loading: savingWord }] = useMutation(SAVE_VOCAB);
   const [removeVocab] = useMutation(REMOVE_VOCAB);
   const [exportToAnki, { loading: exporting }] = useMutation<{
@@ -89,8 +111,8 @@ export function App() {
   }>(EXPORT_TO_ANKI);
   const [vocabMessage, setVocabMessage] = useState<string | null>(null);
 
-  // interim → final の差し替えは Segment の正規化キャッシュが吸収する。
-  // ここで面倒を見るのは「新しい id を一覧へ足す」ことだけ。
+  // In-place Interim -> Final revisions are absorbed by normalized Segment cache entries;
+  // only newly discovered IDs need to be appended here.
   useSubscription<{ segmentUpdates: Segment }>(SEGMENT_UPDATES, {
     ignoreResults: true,
     onData: ({ data, client }) => {
@@ -108,8 +130,13 @@ export function App() {
   });
 
   const segments = useMemo(() => segmentsData?.segments ?? [], [segmentsData]);
-  const latest = segments.at(-1) ?? null;
-  const history = useMemo(() => segments.slice(0, -1).reverse(), [segments]);
+  const studioView = useMemo(
+    () =>
+      selectStudioView(segments, pinnedCaption, pinnedHistory?.segment ?? null),
+    [segments, pinnedCaption, pinnedHistory],
+  );
+  const latest = studioView.caption;
+  const history = studioView.history;
   const visibleHistory = useMemo(
     () => filterHistory(history, historySearch),
     [history, historySearch],
@@ -117,6 +144,19 @@ export function App() {
   const engines = engineData?.translationEngines ?? [];
   const engineId = engines.find((e) => e.isDefault)?.id ?? null;
   const canTranslate = engineId !== null && engineId !== "none";
+
+  const handleHistoryPinChange = useCallback(
+    (rowId: string, pinned: Segment | null) => {
+      setPinnedHistory((prev) =>
+        pinned
+          ? { rowId, segment: pinned }
+          : prev?.rowId === rowId
+            ? null
+            : prev,
+      );
+    },
+    [],
+  );
 
   const play = useCallback(
     async (url: string, durationMs: number) => {
@@ -157,8 +197,64 @@ export function App() {
   );
 
   const captureState = stateData?.captureState;
-  const vocab = vocabData?.vocab ?? [];
+  const vocab = useMemo(
+    () => mergeVocabPages([vocabData?.vocab ?? [], ...extraVocabPages]),
+    [vocabData, extraVocabPages],
+  );
+  const vocabCount = Math.max(vocabData?.vocabCount ?? 0, vocab.length);
+  const hasMoreVocabItems = hasMoreVocab(vocab.length, vocabCount);
   const devices = deviceData?.audioDevices ?? [];
+
+  const refreshVocab = useCallback(async () => {
+    const extraCount = extraPageCountRef.current;
+    await refetchFirstVocabPage({ limit: VOCAB_PAGE_SIZE, offset: 0 });
+    if (extraCount === 0) return;
+    const pages = await Promise.all(
+      Array.from({ length: extraCount }, (_, index) =>
+        apolloClient.query<{ vocab: VocabItem[]; vocabCount: number }>({
+          query: VOCAB,
+          variables: {
+            limit: VOCAB_PAGE_SIZE,
+            offset: (index + 1) * VOCAB_PAGE_SIZE,
+          },
+          fetchPolicy: "network-only",
+        }),
+      ),
+    );
+    setExtraVocabPages(
+      pages
+        .map((res) => res.data?.vocab ?? [])
+        .filter((page) => page.length > 0),
+    );
+  }, [apolloClient, refetchFirstVocabPage]);
+
+  const loadMoreVocab = useCallback(async () => {
+    if (loadingMoreVocab || !hasMoreVocabItems) return;
+    setLoadingMoreVocab(true);
+    try {
+      const res = await apolloClient.query<{
+        vocab: VocabItem[];
+        vocabCount: number;
+      }>({
+        query: VOCAB,
+        variables: {
+          limit: VOCAB_PAGE_SIZE,
+          offset: nextVocabOffset(vocab.length),
+        },
+        fetchPolicy: "network-only",
+      });
+      const nextPage = res.data?.vocab ?? [];
+      if (nextPage.length > 0) {
+        setExtraVocabPages((prev) => [...prev, nextPage]);
+      }
+    } catch (err) {
+      setVocabMessage(
+        `読み込めなかった (${err instanceof Error ? err.message : String(err)})`,
+      );
+    } finally {
+      setLoadingMoreVocab(false);
+    }
+  }, [apolloClient, hasMoreVocabItems, loadingMoreVocab, vocab.length]);
 
   const onPlay = useCallback(
     (segment: Segment) =>
@@ -167,17 +263,28 @@ export function App() {
   );
 
   const retranslatingRef = useRef(new Set<string>());
+  const [retranslatingIds, setRetranslatingIds] = useState<ReadonlySet<string>>(
+    new Set(),
+  );
   const onRetranslate = useCallback(
     (segment: Segment) => {
       if (retranslatingRef.current.has(segment.id)) return;
       retranslatingRef.current.add(segment.id);
+      setRetranslatingIds(new Set(retranslatingRef.current));
       void retranslate({
         variables: { segmentId: segment.id, engineId },
       }).finally(() => {
         retranslatingRef.current.delete(segment.id);
+        setRetranslatingIds(new Set(retranslatingRef.current));
       });
     },
     [retranslate, engineId],
+  );
+
+  const isSegmentTranslating = useCallback(
+    (segment: Segment) =>
+      translation.isPending(segment) || retranslatingIds.has(segment.id),
+    [translation, retranslatingIds],
   );
 
   const onSaveWord = useCallback(
@@ -192,7 +299,7 @@ export function App() {
             surface: token.surface,
           },
         });
-        await refetchVocab();
+        await refreshVocab();
         const saved = (res.data as { saveVocab?: VocabItem } | null | undefined)
           ?.saveVocab;
         setVocabMessage(saved ? `「${saved.lemma}」を語彙に保存した` : null);
@@ -203,7 +310,7 @@ export function App() {
         throw err;
       }
     },
-    [refetchVocab, saveVocab],
+    [refreshVocab, saveVocab],
   );
 
   const onExport = useCallback(
@@ -213,7 +320,7 @@ export function App() {
         const res = await exportToAnki({
           variables: { vocabIds: ids, deck: "overhear" },
         });
-        await refetchVocab();
+        await refreshVocab();
         const result = res.data?.exportToAnki;
         if (!result) return;
         setVocabMessage(
@@ -227,7 +334,7 @@ export function App() {
         );
       }
     },
-    [exportToAnki, refetchVocab],
+    [exportToAnki, refreshVocab],
   );
 
   return (
@@ -280,8 +387,9 @@ export function App() {
         onSaveWord={onSaveWord}
         savingWord={savingWord}
         onTranslate={translation.request}
-        translating={latest ? translation.isPending(latest) : false}
+        translating={latest ? isSegmentTranslating(latest) : false}
         canTranslate={canTranslate}
+        onPinChange={setPinnedCaption}
       />
 
       {playError && (
@@ -297,7 +405,7 @@ export function App() {
         <TabList aria-label="表示の切り替え" className="flex gap-1">
           {[
             { id: "history", label: `履歴 (${history.length})` },
-            { id: "vocab", label: `語彙 (${vocab.length})` },
+            { id: "vocab", label: `語彙 (${vocabCount})` },
             { id: "settings", label: "設定" },
           ].map((tab) => (
             <Tab
@@ -347,11 +455,12 @@ export function App() {
             isSearching={historySearch.trim().length > 0}
             onPlay={onPlay}
             onTranslate={translation.request}
-            isTranslating={translation.isPending}
+            isTranslating={isSegmentTranslating}
             canTranslate={canTranslate}
             onSaveWord={onSaveWord}
             savingWord={savingWord}
             onRetranslate={onRetranslate}
+            onPinChange={handleHistoryPinChange}
           />
         </TabPanel>
 
@@ -361,12 +470,16 @@ export function App() {
         >
           <VocabList
             items={vocab}
+            totalCount={vocabCount}
+            hasMore={hasMoreVocabItems}
+            loadingMore={loadingMoreVocab}
+            onLoadMore={() => void loadMoreVocab()}
             exporting={exporting}
             message={vocabMessage}
             onExport={(ids) => void onExport(ids)}
             onRemove={(id) => {
               void removeVocab({ variables: { id } }).then(() =>
-                refetchVocab(),
+                refreshVocab(),
               );
             }}
           />

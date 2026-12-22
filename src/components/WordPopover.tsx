@@ -1,11 +1,11 @@
 /**
- * 選択した単語の辞書。
+ * Dictionary lookup popover for a clicked subtitle word.
  *
- * 字幕と履歴の単語ボタンを起点にし、開いている語だけ辞書を引く。
- * 高さの小さい字幕ウィンドウでは、全面のダイアログに表示する。
+ * Queries dictionary entries lazily only for the active word, and switches to a
+ * full-window modal dialog in compact caption overlay windows (`<= 320px` tall).
  */
 import { useQuery } from "@apollo/client/react";
-import { useState, useSyncExternalStore, type RefObject } from "react";
+import { useEffect, useState, useSyncExternalStore, type RefObject } from "react";
 import {
   Button,
   Dialog,
@@ -21,10 +21,11 @@ import type { DictEntry, Segment, Token } from "../lib/types";
 
 type Props = {
   token: Token;
-  /** 表示する語。大文字/小文字を整えたもの。辞書は `token.surface` で引く。 */
+  /** Cased word surface shown in the heading; dictionary lookup still uses `token.surface`. */
   label: string;
   segment: Segment;
   triggerRef: RefObject<Element | null>;
+  wordsRef?: RefObject<HTMLElement | null>;
   dialogId: string;
   onClose: () => void;
   onSave?: (segment: Segment, token: Token) => Promise<void>;
@@ -36,6 +37,7 @@ export function WordPopover({
   label,
   segment,
   triggerRef,
+  wordsRef,
   dialogId,
   onClose,
   onSave,
@@ -50,6 +52,11 @@ export function WordPopover({
   );
   const [saveMessage, setSaveMessage] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
+
+  useEffect(() => {
+    setSaveMessage(null);
+    setSaved(false);
+  }, [segment.id, token.index, token.surface]);
 
   const entries = data?.lookup ?? [];
 
@@ -197,6 +204,9 @@ export function WordPopover({
     <Popover
       isOpen
       triggerRef={triggerRef}
+      shouldCloseOnInteractOutside={(element) =>
+        !wordsRef?.current?.contains(element)
+      }
       onOpenChange={(open) => {
         if (!open) onClose();
       }}

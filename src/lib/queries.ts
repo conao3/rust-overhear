@@ -38,7 +38,7 @@ export const SEGMENTS = gql`
   }
 `;
 
-/** 新規 segment と差し替えの両方がここに流れる。 */
+/** Streams both newly discovered segments and in-place revisions for existing IDs. */
 export const SEGMENT_UPDATES = gql`
   ${SEGMENT_FIELDS}
   subscription SegmentUpdates {
@@ -79,7 +79,7 @@ export const TRANSLATION_ENGINES = gql`
   }
 `;
 
-/** 自動翻訳に使うエンジンを切り替える。サーバが次の起動にも持ち越す。 */
+/** Switch the default automatic translation engine and persist it across restarts. */
 export const SET_DEFAULT_TRANSLATOR = gql`
   mutation SetDefaultTranslator($engineId: ID!) {
     setDefaultTranslator(engineId: $engineId) {
@@ -89,7 +89,7 @@ export const SET_DEFAULT_TRANSLATOR = gql`
   }
 `;
 
-/** 翻訳を待ち行列に積む。訳は segmentUpdates で届く。 */
+/** Enqueue a segment for translation; the resulting text arrives on `segmentUpdates`. */
 export const REQUEST_TRANSLATION = gql`
   mutation RequestTranslation($segmentId: ID!) {
     requestTranslation(segmentId: $segmentId)
@@ -105,7 +105,7 @@ export const RETRANSLATE = gql`
   }
 `;
 
-/** 聞き直しの再生音を拾い直さないよう、再生の間だけ入力を閉じる。 */
+/** Mute audio capture during clip replay so monitor playback is not re-transcribed. */
 export const MUTE_CAPTURE = gql`
   mutation MuteCapture($ms: Int!) {
     muteCapture(ms: $ms) {
@@ -146,10 +146,11 @@ export const VOCAB_FIELDS = gql`
 
 export const VOCAB = gql`
   ${VOCAB_FIELDS}
-  query Vocab($limit: Int) {
-    vocab(limit: $limit) {
+  query Vocab($limit: Int, $offset: Int) {
+    vocab(limit: $limit, offset: $offset) {
       ...VocabFields
     }
+    vocabCount
   }
 `;
 
@@ -201,7 +202,7 @@ export const AUDIO_DEVICES = gql`
   }
 `;
 
-/** 拾う先を切り替える。deviceId を省くと既定シンクに戻る。 */
+/** Switch the PipeWire capture node (`deviceId: null` restores the default sink monitor). */
 export const SET_CAPTURE_DEVICE = gql`
   mutation SetCaptureDevice($deviceId: ID) {
     setCaptureDevice(deviceId: $deviceId) {
@@ -248,7 +249,7 @@ export const SET_OLLAMA_MODEL = gql`
   }
 `;
 
-/** key を省くと消す。キーそのものはサーバから返らない。 */
+/** Omit `key` to delete a stored API key; raw secrets are never returned by the server. */
 export const SET_API_KEY = gql`
   mutation SetApiKey($engineId: ID!, $key: String) {
     setApiKey(engineId: $engineId, key: $key) {

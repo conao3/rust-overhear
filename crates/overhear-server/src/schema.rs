@@ -12,8 +12,8 @@ use tokio_stream::wrappers::{BroadcastStream, WatchStream};
 
 use crate::types::{
     AnkiExportFailure, AnkiExportResult, ApiKeyState, AudioDevice, CaptureState, DictEntry,
-    Preferences, RubySettings, Segment, TranslationEngineInfo, VocabItem, clamp_u32_to_i32,
-    clamp_u64_to_i32, clamp_usize_to_i32,
+    Preferences, RubySettings, Segment, TranslationEngineInfo, VocabItem, clamp_i64_to_i32,
+    clamp_u32_to_i32, clamp_u64_to_i32, clamp_usize_to_i32,
 };
 
 pub type OverhearSchema = Schema<QueryRoot, MutationRoot, SubscriptionRoot>;
@@ -115,6 +115,16 @@ impl QueryRoot {
             .map_err(|e| async_graphql::Error::new(e.to_string()))?
             .map_err(|e| async_graphql::Error::new(e.to_string()))?;
         Ok(items.into_iter().map(VocabItem::from).collect())
+    }
+
+    /// Return the total count of saved vocabulary items.
+    async fn vocab_count(&self, ctx: &Context<'_>) -> async_graphql::Result<i32> {
+        let overhear = engine(ctx);
+        let count = tokio::task::spawn_blocking(move || overhear.vocab.count())
+            .await
+            .map_err(|e| async_graphql::Error::new(e.to_string()))?
+            .map_err(|e| async_graphql::Error::new(e.to_string()))?;
+        Ok(clamp_i64_to_i32(count))
     }
 
     /// 設定タブの値。

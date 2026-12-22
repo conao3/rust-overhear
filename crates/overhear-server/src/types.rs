@@ -1,4 +1,4 @@
-//! GraphQL のスキーマ型。core のドメイン型を射影する。
+//! GraphQL schema types projecting `overhear-core` domain models.
 
 use async_graphql::{ComplexObject, Context, Enum, ID, SimpleObject};
 use overhear_core::devices as core_devices;
@@ -7,16 +7,24 @@ use overhear_core::model as core;
 use overhear_core::pipeline as core_pipeline;
 use overhear_core::vocab as core_vocab;
 
-pub(crate) fn clamp_u64_to_i32(value: u64) -> i32 {
+pub fn clamp_u64_to_i32(value: u64) -> i32 {
     i32::try_from(value).unwrap_or(i32::MAX)
 }
 
-pub(crate) fn clamp_usize_to_i32(value: usize) -> i32 {
+pub fn clamp_usize_to_i32(value: usize) -> i32 {
     i32::try_from(value).unwrap_or(i32::MAX)
 }
 
-pub(crate) fn clamp_u32_to_i32(value: u32) -> i32 {
+pub fn clamp_u32_to_i32(value: u32) -> i32 {
     i32::try_from(value).unwrap_or(i32::MAX)
+}
+
+pub fn clamp_i64_to_i32(value: i64) -> i32 {
+    if value <= 0 {
+        0
+    } else {
+        i32::try_from(value).unwrap_or(i32::MAX)
+    }
 }
 
 #[derive(Enum, Copy, Clone, Eq, PartialEq)]

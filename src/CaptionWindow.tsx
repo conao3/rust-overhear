@@ -1,14 +1,19 @@
 /**
- * 常時最前面の字幕バー。動画の上に重ねて使う。
+ * Always-on-top caption overlay window designed to sit over video playback.
  *
- * スタジオ (App) と違って操作を持たず、いま話されている文と訳だけを出す。
- * 語をクリックすれば辞書は引け、「訳す」で今の文を訳せる。保存や履歴はスタジオ側の仕事。
+ * Displays only the recent spoken utterances and translation without Studio
+ * management chrome; clicking any word opens the dictionary while pinning both
+ * lines and the translation row to the active snapshot.
  */
 import { useQuery, useSubscription } from "@apollo/client/react";
-import { useMemo } from "react";
+import { useCallback, useMemo, useState } from "react";
 
 import { TranslateAction } from "./components/TranslateAction";
 import { SegmentWords } from "./components/SegmentWords";
+import {
+  selectCaptionWindowView,
+  type CaptionWindowSnapshot,
+} from "./lib/captionPin";
 import { insertRecentSegment } from "./lib/history";
 import { SEGMENTS, SEGMENT_UPDATES, TRANSLATION_ENGINES } from "./lib/queries";
 import { useTranslationRequests } from "./lib/translation";
@@ -18,10 +23,15 @@ const RECENT_LIMIT = 2;
 
 export function CaptionWindow() {
   const translationRequests = useTranslationRequests();
+  const [pinned, setPinned] = useState<{
+    source: "previous" | "current";
+    snapshot: CaptionWindowSnapshot;
+  } | null>(null);
+
   const { data: engineData } = useQuery<{
     translationEngines: TranslationEngineInfo[];
   }>(TRANSLATION_ENGINES, {
-    // スタジオで切り替えた既定エンジンは別ウィンドウのキャッシュに入らない。
+    // Poll periodically because default-engine changes made in Studio live in a separate webview cache.
     pollInterval: 10_000,
   });
   const defaultEngine = engineData?.translationEngines.find(
@@ -32,8 +42,8 @@ export function CaptionWindow() {
     variables: { limit: RECENT_LIMIT },
   });
 
-  // 差し替えは Segment の正規化キャッシュが吸収するので、
-  // ここで面倒を見るのは新しい id を一覧へ足すことだけ。
+  // In-place revisions are absorbed by normalized Segment cache entries;
+  // only newly discovered IDs need to be inserted into the query list.
   useSubscription<{ segmentUpdates: Segment }>(SEGMENT_UPDATES, {
     ignoreResults: true,
     onData: ({ data: incoming, client }) => {
@@ -51,13 +61,51 @@ export function CaptionWindow() {
   });
 
   const segments = useMemo(() => data?.segments ?? [], [data]);
-  const current = segments.at(-1) ?? null;
-  const previous = segments.length > 1 ? segments.at(-2) : null;
+  const view = useMemo(
+    () => selectCaptionWindowView(segments, pinned?.snapshot ?? null),
+    [segments, pinned],
+  );
+
+  const handlePreviousPin = useCallback(
+    (segment: Segment | null) => {
+      setPinned((prev) =>
+        segment
+          ? {
+              source: "previous",
+              snapshot:
+                prev?.snapshot ?? selectCaptionWindowView(segments, null),
+            }
+          : prev?.source === "previous"
+            ? null
+            : prev,
+      );
+    },
+    [segments],
+  );
+
+  const handleCurrentPin = useCallback(
+    (segment: Segment | null) => {
+      setPinned((prev) =>
+        segment
+          ? {
+              source: "current",
+              snapshot:
+                prev?.snapshot ?? selectCaptionWindowView(segments, null),
+            }
+          : prev?.source === "current"
+            ? null
+            : prev,
+      );
+    },
+    [segments],
+  );
+
+  const { current, previous } = view;
   const translation = current?.translations.at(-1);
 
   return (
     <div className="flex h-full flex-col overflow-hidden rounded-xl bg-surface ring-1 ring-white/10">
-      {/* 枠が無いので、ここを掴んで動かす */}
+      {/* Drag handle for moving the frameless overlay window. */}
       <div
         data-tauri-drag-region
         className="flex h-5 shrink-0 cursor-move items-center justify-center"
@@ -69,14 +117,17 @@ export function CaptionWindow() {
         <div className="flex w-full shrink-0 flex-col gap-1">
           {previous && (
             <p className="w-full text-2xl leading-snug font-medium text-ink-muted">
-              <SegmentWords segment={previous} />
+              <SegmentWords
+                segment={previous}
+                onPinChange={handlePreviousPin}
+              />
             </p>
           )}
 
           {current ? (
             <>
               <p className="w-full text-2xl leading-snug font-medium">
-                <SegmentWords segment={current} />
+                <SegmentWords segment={current} onPinChange={handleCurrentPin} />
               </p>
               {translation ? (
                 <p className="max-w-full truncate text-base text-ink-muted">

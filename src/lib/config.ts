@@ -1,8 +1,8 @@
 /**
- * バックエンドの接続情報。
+ * Backend endpoint discovery and audio clip fetching helpers.
  *
- * Tauri は起動時に生成したトークンとポートを window.__OVERHEAR__ で渡す。
- * vite dev で単体起動するときは環境変数 (または既定値) を使う。
+ * Tauri injects the runtime port and token into `window.__OVERHEAR__`;
+ * standalone Vite development falls back to environment variables or localhost defaults.
  */
 export type OverhearEndpoint = {
   graphql: string;
@@ -16,7 +16,7 @@ declare global {
   }
 }
 
-const env =
+const env: Partial<Record<string, string>> =
   typeof import.meta !== "undefined" && import.meta.env ? import.meta.env : {};
 
 const fallback: OverhearEndpoint = {
@@ -28,7 +28,7 @@ const fallback: OverhearEndpoint = {
 export const endpoint: OverhearEndpoint =
   (typeof window !== "undefined" ? window.__OVERHEAR__ : undefined) ?? fallback;
 
-/** GraphQL には音声バイナリを載せないため、実体はこちらから取る。 */
+/** Resolve a relative audio path against the GraphQL server origin. */
 export function audioUrl(path: string): string {
   return new URL(path, endpoint.graphql).toString();
 }
@@ -36,10 +36,10 @@ export function audioUrl(path: string): string {
 export class AudioUnavailableError extends Error {}
 
 /**
- * segment の音声を取得して blob URL にする。
+ * Fetch a segment WAV clip using the Bearer header and return an object URL.
  *
- * `<audio src>` は Authorization ヘッダを付けられないので、fetch で取ってから
- * 再生する。トークンを URL のクエリに載せない方針。
+ * `<audio src>` cannot attach an `Authorization` header directly, so clips are
+ * fetched into a Blob to avoid placing bearer tokens in URL query parameters.
  */
 export async function fetchAudioObjectUrl(
   path: string,
