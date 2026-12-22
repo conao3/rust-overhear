@@ -3,6 +3,7 @@
 //! API キーは Secret Service に置く ([`crate::secrets`])。
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use async_trait::async_trait;
 use serde::Deserialize;
@@ -10,6 +11,9 @@ use serde::Deserialize;
 use crate::secrets::ApiKeys;
 
 use super::{Availability, TranslateError, TranslateRequest, Translator, TranslatorCapabilities};
+
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
 
 pub struct DeeplTranslator {
     keys: Arc<ApiKeys>,
@@ -28,10 +32,12 @@ struct DeeplTranslation {
 
 impl DeeplTranslator {
     pub fn new(keys: Arc<ApiKeys>) -> Self {
-        Self {
-            keys,
-            client: reqwest::Client::new(),
-        }
+        let client = reqwest::Client::builder()
+            .connect_timeout(CONNECT_TIMEOUT)
+            .timeout(REQUEST_TIMEOUT)
+            .build()
+            .unwrap_or_else(|_| reqwest::Client::new());
+        Self { keys, client }
     }
 
     /// Free プランのキーは `:fx` で終わる。

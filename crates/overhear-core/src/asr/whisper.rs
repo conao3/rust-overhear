@@ -20,6 +20,8 @@ use crate::ring::encode_wav;
 
 /// 発話の直前を少し含めて切り出す。先頭が欠けた音声は認識が落ちる。
 const LEAD_IN_MS: u64 = 200;
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 
 #[derive(Deserialize)]
 struct InferenceResponse {
@@ -74,9 +76,8 @@ impl WhisperRefiner {
             .stderr(Stdio::null());
         unsafe {
             command.pre_exec(|| {
-                if libc::setpriority(libc::PRIO_PROCESS, 0, 10) != 0 {
-                    return Err(std::io::Error::last_os_error());
-                }
+                // Best-effort nice adjustment; do not fail spawn if disallowed.
+                let _ = libc::setpriority(libc::PRIO_PROCESS, 0, 10);
                 Ok(())
             });
         }
@@ -86,23 +87,31 @@ impl WhisperRefiner {
             .context("whisper-server の起動に失敗した (PATH にあるか)")?;
 
         tracing::info!(port, model = %model_path, "whisper-server を起動した");
+        let client = reqwest::Client::builder()
+            .connect_timeout(CONNECT_TIMEOUT)
+            .timeout(REQUEST_TIMEOUT)
+            .build()
+            .unwrap_or_else(|_| reqwest::Client::new());
         Ok(Self {
             endpoint: format!("http://127.0.0.1:{port}"),
-            client: reqwest::Client::new(),
+            client,
             child,
         })
     }
 
-    /// モデルの読み込みが終わって応答するまで待つ。
-    pub async fn wait_ready(&self, timeout: Duration) -> Result<()> {
+    /// Wait until the server responds or exit early if the child process dies.
+    pub async fn wait_ready(&mut self, timeout: Duration) -> Result<()> {
         let deadline = std::time::Instant::now() + timeout;
         while std::time::Instant::now() < deadline {
+            if let Some(status) = self.child.try_wait()? {
+                return Err(anyhow!("whisper-server exited early with status {status}"));
+            }
             if self.client.get(&self.endpoint).send().await.is_ok() {
                 return Ok(());
             }
             tokio::time::sleep(Duration::from_millis(200)).await;
         }
-        Err(anyhow!("whisper-server が起動しなかった"))
+        Err(anyhow!("whisper-server did not become ready in time"))
     }
 
     /// PCM16 mono を投げて確定文を受け取る。
@@ -221,5 +230,28 @@ mod tests {
     fn lead_in_does_not_underflow() {
         assert_eq!(WhisperRefiner::lead_in(50), 0);
         assert_eq!(WhisperRefiner::lead_in(1000), 800);
+    }
+
+    #[tokio::test]
+    async fn wait_ready_fails_fast_when_child_exits() {
+        let child = Command::new("sh")
+            .args(["-c", "exit 1"])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let mut refiner = WhisperRefiner {
+            endpoint: "http://127.0.0.1:1".into(),
+            client: reqwest::Client::builder()
+                .connect_timeout(Duration::from_millis(200))
+                .timeout(Duration::from_millis(200))
+                .build()
+                .unwrap(),
+            child,
+        };
+        let started = std::time::Instant::now();
+        let err = refiner.wait_ready(Duration::from_secs(10)).await.unwrap_err();
+        assert!(started.elapsed() < Duration::from_secs(3));
+        assert!(err.to_string().contains("exited early"));
     }
 }

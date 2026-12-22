@@ -2,6 +2,7 @@
 //! DeepL が対応しない言語ペア向け。
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use async_trait::async_trait;
 use serde::Deserialize;
@@ -11,6 +12,8 @@ use crate::secrets::ApiKeys;
 use super::{Availability, TranslateError, TranslateRequest, Translator, TranslatorCapabilities};
 
 const ENDPOINT: &str = "https://translation.googleapis.com/language/translate/v2";
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
 
 pub struct GoogleTranslator {
     keys: Arc<ApiKeys>,
@@ -40,9 +43,14 @@ impl GoogleTranslator {
     }
 
     pub fn with_endpoint(keys: Arc<ApiKeys>, endpoint: impl Into<String>) -> Self {
+        let client = reqwest::Client::builder()
+            .connect_timeout(CONNECT_TIMEOUT)
+            .timeout(REQUEST_TIMEOUT)
+            .build()
+            .unwrap_or_else(|_| reqwest::Client::new());
         Self {
             keys,
-            client: reqwest::Client::new(),
+            client,
             endpoint: endpoint.into(),
         }
     }

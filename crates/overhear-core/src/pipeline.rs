@@ -354,7 +354,7 @@ impl Overhear {
     /// 古い順に処理すると、溜まった分を捌き終えるまで新しい文が差し替えも
     /// 翻訳もされない。翻訳と同じく、いま表示している文を先に処理する。
     async fn run_refine_worker(self: Arc<Self>, threads: usize) -> Result<()> {
-        let whisper = WhisperRefiner::spawn_from_env(threads)?;
+        let mut whisper = WhisperRefiner::spawn_from_env(threads)?;
         whisper.wait_ready(Duration::from_secs(60)).await?;
         self.refinement_ready.store(true, Ordering::Relaxed);
         loop {

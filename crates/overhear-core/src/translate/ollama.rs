@@ -2,6 +2,8 @@
 //!
 //! ビデオ会議の音声まで拾う設計であるため、既定で外部へ送らない。
 
+use std::time::Duration;
+
 use anyhow::Context as _;
 use async_trait::async_trait;
 use serde::Deserialize;
@@ -15,6 +17,14 @@ const DEFAULT_ENDPOINT: &str = "http://127.0.0.1:11434";
 const DEFAULT_MODEL: &str = "qwen3:8b";
 /// 常駐アプリなので、発話の合間にモデルが降ろされないよう長めに持たせる。
 const DEFAULT_KEEP_ALIVE: &str = "30m";
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+const TAGS_TIMEOUT: Duration = Duration::from_secs(5);
+const GENERATE_TIMEOUT: Duration = Duration::from_secs(90);
+
+fn model_matches(installed: &str, requested: &str) -> bool {
+    installed == requested
+        || (!requested.contains(':') && installed == format!("{requested}:latest"))
+}
 
 pub struct OllamaTranslator {
     endpoint: String,
@@ -60,7 +70,10 @@ impl OllamaTranslator {
             keep_alive: std::env::var("OVERHEAR_OLLAMA_KEEP_ALIVE")
                 .unwrap_or_else(|_| DEFAULT_KEEP_ALIVE.to_string()),
             num_thread,
-            client: reqwest::Client::new(),
+            client: reqwest::Client::builder()
+                .connect_timeout(CONNECT_TIMEOUT)
+                .build()
+                .unwrap_or_else(|_| reqwest::Client::new()),
         })
     }
 
@@ -87,6 +100,7 @@ impl OllamaTranslator {
         let tags: TagsResponse = self
             .client
             .get(format!("{}/api/tags", self.endpoint))
+            .timeout(TAGS_TIMEOUT)
             .send()
             .await
             .map_err(|e| anyhow::anyhow!(e.without_url().to_string()))
@@ -124,6 +138,7 @@ impl OllamaTranslator {
         let resp = self
             .client
             .post(format!("{}/api/generate", self.endpoint))
+            .timeout(GENERATE_TIMEOUT)
             .json(&body)
             .send()
             .await
@@ -161,7 +176,7 @@ impl Translator for OllamaTranslator {
     async fn availability(&self) -> Availability {
         let model = self.model();
         match self.installed_models().await {
-            Ok(models) if models.iter().any(|m| m.starts_with(&model)) => Availability::ok(),
+            Ok(models) if models.iter().any(|m| model_matches(m, &model)) => Availability::ok(),
             Ok(_) => Availability::unavailable(format!("モデル {model} が pull されていない")),
             Err(err) => Availability::unavailable(err.to_string()),
         }
@@ -189,5 +204,37 @@ mod tests {
         let prompt = OllamaTranslator::prompt("Hi.", "ja");
         assert!(prompt.starts_with("Text:\nHi.\n\n"));
         assert!(prompt.contains("into Japanese."));
+    }
+
+    #[test]
+    fn model_matches_handles_tags_strictly() {
+        assert!(model_matches("qwen3:latest", "qwen3"));
+        assert!(model_matches("qwen3:latest", "qwen3:latest"));
+        assert!(model_matches("llama3:8b", "llama3:8b"));
+        assert!(!model_matches("llama3:8b-q4", "llama3:8b"));
+        assert!(!model_matches("qwen3:8b", "qwen3"));
+        assert!(!model_matches("qwen30:8b", "qwen3"));
+    }
+
+    #[tokio::test]
+    async fn client_timeout_triggers_on_stalled_server() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let _server = tokio::spawn(async move {
+            let (_stream, _) = listener.accept().await.unwrap();
+            tokio::time::sleep(Duration::from_secs(2)).await;
+        });
+
+        let client = reqwest::Client::builder()
+            .connect_timeout(Duration::from_millis(200))
+            .timeout(Duration::from_millis(150))
+            .build()
+            .unwrap();
+        let err = client
+            .get(format!("http://{addr}/api/tags"))
+            .send()
+            .await
+            .unwrap_err();
+        assert!(err.is_timeout());
     }
 }
