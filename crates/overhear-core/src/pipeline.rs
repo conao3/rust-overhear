@@ -171,6 +171,13 @@ impl Overhear {
                 asr_tx.clone(),
             )),
         };
+        if recognizer.sample_rate() != config.sample_rate {
+            anyhow::bail!(
+                "ASR sample rate ({} Hz) does not match configured sample rate ({} Hz)",
+                recognizer.sample_rate(),
+                config.sample_rate
+            );
+        }
         let asr_engine = recognizer.id();
         let capture =
             audio::spawn(&config.capture, audio_tx.clone()).context("音声キャプチャの起動")?;
@@ -290,7 +297,12 @@ impl Overhear {
                     // 同じ絶対時間に戻してから segment にする。
                     let segment = {
                         let Ok(clock) = clock.lock() else { break };
-                        builder.apply(event, |ms| clock.to_absolute_ms(ms, sample_rate))
+                        let latency_ms = if asr_engine == "april" { 400 } else { 0 };
+                        builder.apply(event, |ms| {
+                            clock
+                                .to_absolute_ms(ms, sample_rate)
+                                .saturating_sub(latency_ms)
+                        })
                     };
                     if let Some(segment) = segment {
                         this.publish(segment);
@@ -325,8 +337,9 @@ impl Overhear {
         }
 
         if is_final && has_text {
-            self.refine_queue
-                .push_if(id, || self.refinement_enabled() && self.refinement_ready());
+            self.refine_queue.push_if(id, || {
+                self.refinement_enabled() && self.refinement_error().is_none()
+            });
         }
     }
 
@@ -410,7 +423,8 @@ impl Overhear {
             let this = Arc::clone(self);
             *task = Some(tokio::spawn(async move {
                 if let Err(err) = Arc::clone(&this).run_refine_worker(threads).await {
-                    tracing::warn!(%err, "字幕の精度補正を開始できなかった");
+                    tracing::warn!(%err, "failed to run whisper refinement worker");
+                    this.refinement_enabled.store(false, Ordering::Relaxed);
                     this.refinement_ready.store(false, Ordering::Relaxed);
                     this.refining.store(false, Ordering::Relaxed);
                     this.refine_queue.clear();

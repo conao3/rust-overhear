@@ -98,8 +98,10 @@ impl SilenceGate {
 /// 「そこから先の飛ばし量」を持ち、トークンの時刻で引く。
 #[derive(Debug, Default)]
 pub struct ClockMap {
-    /// (この位置から先の供給サンプル, それまでに飛ばした累積サンプル)。位置の昇順。
+    /// (fed sample offset, cumulative skipped samples from this offset onward), sorted ascending.
     points: Vec<(u64, u64)>,
+    /// Cumulative skipped samples from the most recently evicted point.
+    evicted_skipped: u64,
 }
 
 /// 対応点をこれ以上持たない。古い点はリングバッファの外を指すので捨ててよい。
@@ -118,7 +120,9 @@ impl ClockMap {
         }
         self.points.push((fed, skipped));
         if self.points.len() > MAX_CLOCK_POINTS {
-            self.points.drain(..MAX_CLOCK_POINTS / 2);
+            if let Some((_, skipped)) = self.points.drain(..MAX_CLOCK_POINTS / 2).last() {
+                self.evicted_skipped = skipped;
+            }
         }
     }
 
@@ -128,7 +132,7 @@ impl ClockMap {
         let fed = asr_ms * rate / 1000;
         let index = self.points.partition_point(|&(at, _)| at <= fed);
         let skipped = if index == 0 {
-            0
+            self.evicted_skipped
         } else {
             self.points[index - 1].1
         };
@@ -236,6 +240,32 @@ mod tests {
             );
             assert_eq!(&admitted[128..328], &[5000; 200]);
         }
+    }
+
+    #[test]
+    fn latency_subtracted_after_clock_map_prevents_rewind() {
+        let mut clock = ClockMap::default();
+        // 2s speech (0..32_000 fed), then 20s silence (320_000 skipped).
+        clock.record(32_000, 320_000);
+        // Token arrives at raw ASR ms 2_150 (150ms after resume).
+        let raw_asr_ms = 2_150;
+        let latency_ms = 400;
+        let fixed = clock.to_absolute_ms(raw_asr_ms, 16_000).saturating_sub(latency_ms);
+        assert_eq!(fixed, 21_750);
+    }
+
+    #[test]
+    fn clock_map_preserves_evicted_skipped_base() {
+        let mut clock = ClockMap::default();
+        for i in 1..=(MAX_CLOCK_POINTS as u64 + 10) {
+            clock.record(i * 100, i * 1_600);
+        }
+        assert!(clock.evicted_skipped > 0);
+        // Querying before the oldest remaining point must not drop back to 0.
+        assert_eq!(
+            clock.to_absolute_ms(0, 16_000),
+            clock.evicted_skipped * 1000 / 16_000
+        );
     }
 
     #[test]

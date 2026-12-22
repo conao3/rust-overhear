@@ -158,6 +158,16 @@ async fn graphiql() -> impl IntoResponse {
     )
 }
 
+fn resolve_refinement_enabled(whisper: bool, no_whisper: bool, settings_enabled: bool) -> bool {
+    if no_whisper {
+        false
+    } else if whisper {
+        true
+    } else {
+        settings_enabled
+    }
+}
+
 fn other(err: anyhow::Error) -> CliError {
     CliError::Other(format!("{err:#}"))
 }
@@ -232,7 +242,11 @@ async fn start_server(global: &GlobalArgs, args: StartServerArgs) -> Result<(), 
         async move { translators.warm_up_default().await }
     });
 
-    let refinement_enabled = settings.get().refinement_enabled && !args.no_whisper;
+    let refinement_enabled = resolve_refinement_enabled(
+        args.whisper,
+        args.no_whisper,
+        settings.get().refinement_enabled,
+    );
     let services = Services {
         translators,
         whisper_threads: (!args.no_whisper).then_some(args.whisper_threads.unwrap_or(2)),
@@ -362,6 +376,15 @@ mod tests {
             HeaderValue::from_static("Bearer secret"),
         );
         assert!(header_matches_token(&headers, Some("secret")));
+    }
+
+    #[test]
+    fn whisper_flag_precedence_matches_three_states() {
+        assert!(!resolve_refinement_enabled(true, true, true));
+        assert!(!resolve_refinement_enabled(false, true, true));
+        assert!(resolve_refinement_enabled(true, false, false));
+        assert!(resolve_refinement_enabled(false, false, true));
+        assert!(!resolve_refinement_enabled(false, false, false));
     }
 
     #[test]
