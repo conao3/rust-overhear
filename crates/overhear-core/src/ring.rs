@@ -109,10 +109,17 @@ impl RingBuffer {
 
 /// PCM16 mono を WAV バイト列にする。`/audio/{id}.wav` がこれを返す。
 pub fn encode_wav(samples: &[i16], sample_rate: u32) -> Vec<u8> {
-    let data_len = (samples.len() * 2) as u32;
-    let mut out = Vec::with_capacity(44 + data_len as usize);
+    let byte_len = samples
+        .len()
+        .checked_mul(2)
+        .expect("WAV payload size overflow");
+    let data_len = u32::try_from(byte_len).expect("WAV payload exceeds u32 max");
+    let _riff_size = 36u32
+        .checked_add(data_len)
+        .expect("WAV RIFF chunk exceeds u32 max");
+    let mut out = Vec::with_capacity(44 + byte_len);
     out.extend_from_slice(b"RIFF");
-    out.extend_from_slice(&(36 + data_len).to_le_bytes());
+    out.extend_from_slice(&_riff_size.to_le_bytes());
     out.extend_from_slice(b"WAVE");
     out.extend_from_slice(b"fmt ");
     out.extend_from_slice(&16u32.to_le_bytes()); // PCM chunk size
@@ -199,5 +206,16 @@ mod tests {
         assert_eq!(&wav[0..4], b"RIFF");
         assert_eq!(&wav[8..12], b"WAVE");
         assert_eq!(wav.len(), 44 + 8);
+    }
+
+    #[test]
+    fn encode_wav_writes_valid_header() {
+        let wav = encode_wav(&[0, 1000, -1000], 16_000);
+        assert_eq!(&wav[0..4], b"RIFF");
+        assert_eq!(u32::from_le_bytes(wav[4..8].try_into().unwrap()), 42);
+        assert_eq!(&wav[8..12], b"WAVE");
+        assert_eq!(u32::from_le_bytes(wav[24..28].try_into().unwrap()), 16_000);
+        assert_eq!(u32::from_le_bytes(wav[40..44].try_into().unwrap()), 6);
+        assert_eq!(wav.len(), 50);
     }
 }

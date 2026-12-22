@@ -65,8 +65,8 @@ pub struct StartServerArgs {
     /// 無音とみなす振幅のしきい値。0 で無音ゲートを切る。
     #[arg(long, value_name = "INTEGER", value_parser = parse_integer::<u16>)]
     pub silence_threshold: Option<u16>,
-    /// リングバッファの長さ (秒、既定 600)。
-    #[arg(long, value_name = "INTEGER", value_parser = parse_integer::<usize>)]
+    /// Ring buffer length in seconds (default 600, max 86400).
+    #[arg(long, value_name = "INTEGER", value_parser = parse_ring_seconds)]
     pub ring_seconds: Option<usize>,
     /// 翻訳先の言語。省くと前回 UI で選んだもの、それも無ければ ja。
     #[arg(long, value_name = "STRING", value_parser = parse_string)]
@@ -74,6 +74,16 @@ pub struct StartServerArgs {
     /// 既定の翻訳エンジン。省くと前回 UI で選んだもの、それも無ければ ollama。
     #[arg(long, value_name = "STRING", value_parser = parse_string)]
     pub translator: Option<String>,
+}
+
+pub const MAX_RING_SECONDS: usize = 86_400;
+
+fn parse_ring_seconds(raw: &str) -> Result<usize, String> {
+    let value = parse_integer::<usize>(raw)?;
+    if value > MAX_RING_SECONDS {
+        return Err(format!("ring-seconds must be <= {MAX_RING_SECONDS}"));
+    }
+    Ok(value)
 }
 
 #[derive(Serialize, Debug)]

@@ -8,7 +8,7 @@
 
 use std::collections::HashMap;
 use std::fs::File;
-use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
+use std::io::{BufRead, BufReader, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, anyhow};
@@ -142,12 +142,13 @@ impl WordNet {
         let Some(offsets) = data.index.get(lemma) else {
             return Vec::new();
         };
-        let Ok(mut file) = File::open(&data.data_path) else {
+        let Ok(file) = File::open(&data.data_path) else {
             return Vec::new();
         };
+        let mut reader = BufReader::new(file);
         offsets
             .iter()
-            .filter_map(|offset| read_synset(&mut file, *offset, lemma))
+            .filter_map(|offset| read_synset(&mut reader, *offset, lemma))
             .collect()
     }
 
@@ -260,15 +261,32 @@ fn load_exceptions(path: &Path) -> Result<HashMap<String, Vec<String>>> {
 /// `data.<pos>` の 1 synset を読む。
 ///
 /// 形式: `offset lex_filenum ss_type w_cnt(hex) word lex_id ... | gloss`
-fn read_synset(file: &mut File, offset: u64, self_lemma: &str) -> Option<DictSense> {
-    file.seek(SeekFrom::Start(offset)).ok()?;
-    let mut reader = BufReader::new(file.try_clone().ok()?);
+fn split_gloss(gloss: &str) -> Vec<&str> {
+    let mut parts = Vec::new();
+    let mut in_quotes = false;
+    let mut start = 0;
+    for (idx, ch) in gloss.char_indices() {
+        match ch {
+            '"' => in_quotes = !in_quotes,
+            ';' if !in_quotes => {
+                parts.push(&gloss[start..idx]);
+                start = idx + 1;
+            }
+            _ => {}
+        }
+    }
+    parts.push(&gloss[start..]);
+    parts
+}
+
+fn read_synset(reader: &mut BufReader<File>, offset: u64, self_lemma: &str) -> Option<DictSense> {
+    reader.seek(SeekFrom::Start(offset)).ok()?;
     let mut line = String::new();
-    // 行の長さは高々数 KB。
-    let mut buf = Vec::new();
-    reader.by_ref().take(8192).read_to_end(&mut buf).ok()?;
-    let text = String::from_utf8_lossy(&buf);
-    line.push_str(text.lines().next()?);
+    let read = reader.read_line(&mut line).ok()?;
+    if read == 0 {
+        return None;
+    }
+    let line = line.trim_end_matches(&['\r', '\n'][..]);
 
     let (left, gloss) = line.split_once('|')?;
     let fields: Vec<&str> = left.split_whitespace().collect();
@@ -298,7 +316,7 @@ fn read_synset(file: &mut File, offset: u64, self_lemma: &str) -> Option<DictSen
     // gloss は `定義; 定義; "例文"; "例文"` の形。
     let mut definition = Vec::new();
     let mut examples = Vec::new();
-    for part in gloss.split(';') {
+    for part in split_gloss(gloss) {
         let part = part.trim();
         if part.is_empty() {
             continue;

@@ -7,12 +7,24 @@ use overhear_core::model as core;
 use overhear_core::pipeline as core_pipeline;
 use overhear_core::vocab as core_vocab;
 
+pub(crate) fn clamp_u64_to_i32(value: u64) -> i32 {
+    i32::try_from(value).unwrap_or(i32::MAX)
+}
+
+pub(crate) fn clamp_usize_to_i32(value: usize) -> i32 {
+    i32::try_from(value).unwrap_or(i32::MAX)
+}
+
+pub(crate) fn clamp_u32_to_i32(value: u32) -> i32 {
+    i32::try_from(value).unwrap_or(i32::MAX)
+}
+
 #[derive(Enum, Copy, Clone, Eq, PartialEq)]
 #[graphql(remote = "core::SegmentStatus")]
 pub enum SegmentStatus {
-    /// ASR の途中経過。同じ id で後から差し替わる。
+    /// Interim ASR hypothesis; later updates replace the same id.
     Interim,
-    /// 確定。以後この id のテキストは変わらない。
+    /// Finalized ASR segment; text may still be refined once by Whisper if enabled.
     Final,
 }
 
@@ -82,7 +94,7 @@ pub struct Segment {
     pub status: SegmentStatus,
     pub source_text: String,
     pub tokens: Vec<Token>,
-    /// エンジンごとに 0..n 件。retranslate は上書きではなく追加。
+    /// Translations keyed by engine id; retranslate replaces an existing engine entry or adds a new one.
     pub translations: Vec<Translation>,
     /// 直近の翻訳が失敗した理由。訳が付けば消える。
     pub translation_error: Option<String>,
@@ -124,9 +136,9 @@ pub struct CaptureState {
 impl From<core::Token> for Token {
     fn from(t: core::Token) -> Self {
         Self {
-            index: t.index as i32,
+            index: clamp_usize_to_i32(t.index),
             surface: t.surface,
-            start_ms: t.start_ms as i32,
+            start_ms: clamp_u64_to_i32(t.start_ms),
             word_boundary: t.word_boundary,
             sentence_end: t.sentence_end,
         }
@@ -149,8 +161,8 @@ impl From<core::Segment> for Segment {
         Self {
             audio_url: format!("/audio/{}.wav", s.id),
             id: ID(s.id.to_string()),
-            start_ms: s.start_ms as i32,
-            end_ms: s.end_ms as i32,
+            start_ms: clamp_u64_to_i32(s.start_ms),
+            end_ms: clamp_u64_to_i32(s.end_ms),
             status: s.status.into(),
             source_text: s.source_text,
             tokens: s.tokens.into_iter().map(Token::from).collect(),

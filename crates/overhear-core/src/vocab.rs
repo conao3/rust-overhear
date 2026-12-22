@@ -174,15 +174,25 @@ impl VocabStore {
             .conn
             .lock()
             .map_err(|_| anyhow::anyhow!("lock poisoned"))?;
-        // 焼き付けた音声も一緒に消す。
-        if let Ok(Some(path)) = conn.query_row(
-            "SELECT audio_path FROM vocab WHERE id = ?1",
-            params![id],
-            |row| row.get::<_, Option<String>>(0),
-        ) {
-            let _ = std::fs::remove_file(path);
+        let deleted: Option<Option<String>> = conn
+            .query_row(
+                "DELETE FROM vocab WHERE id = ?1 RETURNING audio_path",
+                params![id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        match deleted {
+            Some(Some(path)) => {
+                if let Err(err) = std::fs::remove_file(&path) {
+                    if err.kind() != std::io::ErrorKind::NotFound {
+                        tracing::warn!(%err, %path, "failed to remove vocab audio file");
+                    }
+                }
+                Ok(true)
+            }
+            Some(None) => Ok(true),
+            None => Ok(false),
         }
-        Ok(conn.execute("DELETE FROM vocab WHERE id = ?1", params![id])? > 0)
     }
 
     pub fn mark_anki(&self, id: i64, note_id: i64) -> Result<()> {

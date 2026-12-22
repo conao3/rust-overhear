@@ -11,8 +11,9 @@ use overhear_core::Overhear;
 use tokio_stream::wrappers::{BroadcastStream, WatchStream};
 
 use crate::types::{
-    AnkiExportResult, ApiKeyState, AudioDevice, CaptureState, DictEntry, Preferences, RubySettings,
-    Segment, TranslationEngineInfo, VocabItem,
+    AnkiExportFailure, AnkiExportResult, ApiKeyState, AudioDevice, CaptureState, DictEntry,
+    Preferences, RubySettings, Segment, TranslationEngineInfo, VocabItem, clamp_u32_to_i32,
+    clamp_u64_to_i32, clamp_usize_to_i32,
 };
 
 pub type OverhearSchema = Schema<QueryRoot, MutationRoot, SubscriptionRoot>;
@@ -27,15 +28,15 @@ fn capture_state(overhear: &Overhear) -> CaptureState {
         .lock()
         .map(|r| {
             (
-                r.total_ms().min(i32::MAX as u64) as i32,
-                r.buffered_ms() as i32,
+                clamp_u64_to_i32(r.total_ms()),
+                clamp_u64_to_i32(r.buffered_ms()),
             )
         })
         .unwrap_or((0, 0));
     CaptureState {
         running: overhear.is_capturing(),
-        sample_rate: overhear.config.sample_rate as i32,
-        ring_seconds: overhear.config.ring_seconds as i32,
+        sample_rate: clamp_u32_to_i32(overhear.config.sample_rate),
+        ring_seconds: clamp_usize_to_i32(overhear.config.ring_seconds),
         captured_ms,
         buffered_ms,
         asr_engine: match overhear.config.engine {
@@ -48,7 +49,7 @@ fn capture_state(overhear: &Overhear) -> CaptureState {
             .refinement_ready()
             .then(|| "whisper.cpp".to_string()),
         capture_target: overhear.capture_target(),
-        translation_backlog: overhear.translation_backlog() as i32,
+        translation_backlog: clamp_usize_to_i32(overhear.translation_backlog()),
     }
 }
 
@@ -99,23 +100,21 @@ impl QueryRoot {
             .collect()
     }
 
-    /// 保存した語彙を新しい順に返す。
+    /// Return saved vocabulary items in reverse chronological order.
     async fn vocab(
         &self,
         ctx: &Context<'_>,
         limit: Option<i32>,
         offset: Option<i32>,
-    ) -> Vec<VocabItem> {
+    ) -> async_graphql::Result<Vec<VocabItem>> {
         let overhear = engine(ctx);
         let limit = limit.unwrap_or(100).clamp(1, 1000) as usize;
         let offset = offset.unwrap_or(0).max(0) as usize;
-        overhear
-            .vocab
-            .list(limit, offset)
-            .unwrap_or_default()
-            .into_iter()
-            .map(VocabItem::from)
-            .collect()
+        let items = tokio::task::spawn_blocking(move || overhear.vocab.list(limit, offset))
+            .await
+            .map_err(|e| async_graphql::Error::new(e.to_string()))?
+            .map_err(|e| async_graphql::Error::new(e.to_string()))?;
+        Ok(items.into_iter().map(VocabItem::from).collect())
     }
 
     /// 設定タブの値。
@@ -300,10 +299,15 @@ impl MutationRoot {
         let overhear = engine(ctx);
         let id = segment_id
             .parse::<u64>()
-            .map_err(|_| async_graphql::Error::new("segmentId が数値でない"))?;
-        let item = overhear
-            .save_vocab(id, token_index as usize, &source_text, &surface)
-            .map_err(|e| async_graphql::Error::new(e.to_string()))?;
+            .map_err(|_| async_graphql::Error::new("segmentId must be a valid integer"))?;
+        let idx = usize::try_from(token_index)
+            .map_err(|_| async_graphql::Error::new("tokenIndex must be non-negative"))?;
+        let item = tokio::task::spawn_blocking(move || {
+            overhear.save_vocab(id, idx, &source_text, &surface)
+        })
+        .await
+        .map_err(|e| async_graphql::Error::new(e.to_string()))?
+        .map_err(|e| async_graphql::Error::new(e.to_string()))?;
         Ok(VocabItem::from(item))
     }
 
@@ -311,10 +315,10 @@ impl MutationRoot {
         let overhear = engine(ctx);
         let id = id
             .parse::<i64>()
-            .map_err(|_| async_graphql::Error::new("id が数値でない"))?;
-        overhear
-            .vocab
-            .remove(id)
+            .map_err(|_| async_graphql::Error::new("id must be a valid integer"))?;
+        tokio::task::spawn_blocking(move || overhear.vocab.remove(id))
+            .await
+            .map_err(|e| async_graphql::Error::new(e.to_string()))?
             .map_err(|e| async_graphql::Error::new(e.to_string()))
     }
 
@@ -326,11 +330,21 @@ impl MutationRoot {
         deck: Option<String>,
     ) -> AnkiExportResult {
         let overhear = engine(ctx);
-        let ids: Vec<i64> = vocab_ids
-            .iter()
-            .filter_map(|i| i.parse::<i64>().ok())
-            .collect();
-        overhear.export_to_anki(&ids, deck.as_deref()).await.into()
+        let mut ids = Vec::new();
+        let mut invalid_failures = Vec::new();
+        for raw_id in &vocab_ids {
+            match raw_id.parse::<i64>() {
+                Ok(id) => ids.push(id),
+                Err(_) => invalid_failures.push(AnkiExportFailure {
+                    vocab_id: raw_id.clone(),
+                    reason: "invalid vocab id".to_string(),
+                }),
+            }
+        }
+        let mut result: AnkiExportResult =
+            overhear.export_to_anki(&ids, deck.as_deref()).await.into();
+        result.failures.extend(invalid_failures);
+        result
     }
 
     /// 指定時間だけ入力を無音として扱う。
