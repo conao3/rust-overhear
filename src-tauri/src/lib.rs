@@ -244,10 +244,8 @@ pub fn main(args: Vec<std::ffi::OsString>) -> i32 {
         return 0;
     }
     overhear_cli::run::<cli::Cli>(args, |cli| match cli.command {
-        cli::Command::App(cli::AppCommand::StartApp(args)) => {
-            run(args.autostart);
-            Ok(())
-        }
+        Some(cli::Command::App(cli::AppCommand::StartApp(args))) => { run(args.autostart); Ok(()) }
+        None => { run(false); Ok(()) }
     })
 }
 

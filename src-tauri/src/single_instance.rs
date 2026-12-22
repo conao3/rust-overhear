@@ -41,8 +41,17 @@ pub fn acquire() -> Result<Instance> {
     }
     // ロックを持っているので、残っているソケットは前の本体の残骸。
     let _ = std::fs::remove_file(&socket_path);
-    let listener = UnixListener::bind(&socket_path)
-        .with_context(|| format!("{} で待ち受けられない", socket_path.display()))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&lock_path, std::fs::Permissions::from_mode(0o600));
+    }
+    let listener = UnixListener::bind(&socket_path).with_context(|| format!("failed to bind {}", socket_path.display()))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&socket_path, std::fs::Permissions::from_mode(0o600));
+    }
     Ok(Instance::Primary { lock, listener })
 }
 

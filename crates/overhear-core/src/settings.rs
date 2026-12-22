@@ -64,7 +64,12 @@ pub struct SettingsStore {
 impl SettingsStore {
     pub fn open(data_dir: impl AsRef<Path>) -> Result<Self> {
         let data_dir = data_dir.as_ref();
-        std::fs::create_dir_all(data_dir).context("データディレクトリの作成")?;
+        std::fs::create_dir_all(data_dir).context("create data directory")?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(data_dir, std::fs::Permissions::from_mode(0o700));
+        }
         let path = data_dir.join("settings.json");
         let current: Settings = if path.exists() {
             let text = std::fs::read_to_string(&path)
@@ -95,12 +100,28 @@ impl SettingsStore {
         change(&mut updated);
         updated.ruby.validate()?;
         let text = serde_json::to_string_pretty(&updated)?;
-        // 書きかけのファイルを残さないよう、一時ファイルから置き換える。
         let tmp = self.path.with_extension("json.tmp");
-        std::fs::write(&tmp, text + "\n")
-            .with_context(|| format!("{} に書けない", tmp.display()))?;
-        std::fs::rename(&tmp, &self.path)
-            .with_context(|| format!("{} に書けない", self.path.display()))?;
+        let mut opts = std::fs::OpenOptions::new();
+        opts.write(true).create(true).truncate(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        let mut file = opts.open(&tmp).with_context(|| format!("failed to open {}", tmp.display()))?;
+        {
+            use std::io::Write;
+            file.write_all(text.as_bytes())
+                .and_then(|_| file.write_all(b"\n"))
+                .and_then(|_| file.sync_all())
+                .with_context(|| format!("failed to write {}", tmp.display()))?;
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600));
+        }
+        std::fs::rename(&tmp, &self.path).with_context(|| format!("failed to replace {}", self.path.display()))?;
         *current = updated;
         Ok(())
     }

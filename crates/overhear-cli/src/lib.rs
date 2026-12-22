@@ -79,20 +79,16 @@ fn print_clap_error(err: clap::Error) -> i32 {
 }
 
 fn normalize_help(mut args: Vec<OsString>) -> Vec<OsString> {
-    let mut i = 1;
-    while i < args.len() {
-        let arg = args[i].to_string_lossy();
-        if arg == "--output" {
-            i += 2;
-        } else if arg.starts_with("--") {
-            i += 1;
-        } else {
-            break;
-        }
+    if args.len() <= 1 {
+        return args;
     }
-    let leaf = i + 2;
-    if args.get(leaf).is_some_and(|arg| arg == "help") {
-        args[leaf] = "--help".into();
+    let prev_takes_value = args
+        .get(args.len() - 2)
+        .is_some_and(|arg| arg == "--output");
+    if !prev_takes_value && args.last().is_some_and(|arg| arg == "help") {
+        if let Some(last) = args.last_mut() {
+            *last = "--help".into();
+        }
     }
     args
 }
@@ -373,5 +369,19 @@ mod tests {
             render(OutputFormat::Table, &value),
             "+----+---+\n| A  | x |\n| Bb | 1 |\n+----+---+\n"
         );
+    }
+}
+
+#[cfg(test)]
+mod normalize_help_tests {
+    use super::*;
+    fn os(items: &[&str]) -> Vec<OsString> { items.iter().map(OsString::from).collect() }
+    #[test]
+    fn normalize_help_rewrites_trailing_help() {
+        assert_eq!(normalize_help(os(&["overhear", "help"])), os(&["overhear", "--help"]));
+        assert_eq!(normalize_help(os(&["overhear", "--debug", "help"])), os(&["overhear", "--debug", "--help"]));
+        assert_eq!(normalize_help(os(&["overhear", "--output=json", "help"])), os(&["overhear", "--output=json", "--help"]));
+        assert_eq!(normalize_help(os(&["overhear", "--output", "json", "help"])), os(&["overhear", "--output", "json", "--help"]));
+        assert_eq!(normalize_help(os(&["overhear", "--output", "help"])), os(&["overhear", "--output", "help"]));
     }
 }

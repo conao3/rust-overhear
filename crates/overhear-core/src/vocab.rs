@@ -46,11 +46,22 @@ pub struct VocabStore {
 impl VocabStore {
     pub fn open(data_dir: impl AsRef<Path>) -> Result<Self> {
         let data_dir = data_dir.as_ref().to_path_buf();
-        std::fs::create_dir_all(data_dir.join("audio")).context("データディレクトリの作成")?;
-        let data_dir = data_dir
-            .canonicalize()
-            .context("Resolve vocabulary data directory")?;
-        let conn = Connection::open(data_dir.join("db.sqlite")).context("SQLite を開けない")?;
+        let audio_dir = data_dir.join("audio");
+        std::fs::create_dir_all(&audio_dir).context("create data directory")?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&data_dir, std::fs::Permissions::from_mode(0o700));
+            let _ = std::fs::set_permissions(&audio_dir, std::fs::Permissions::from_mode(0o700));
+        }
+        let data_dir = data_dir.canonicalize().context("Resolve vocabulary data directory")?;
+        let db_path = data_dir.join("db.sqlite");
+        let conn = Connection::open(&db_path).context("open SQLite database")?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&db_path, std::fs::Permissions::from_mode(0o600));
+        }
         conn.execute_batch(
             r#"
             PRAGMA journal_mode = WAL;

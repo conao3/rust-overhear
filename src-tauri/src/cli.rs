@@ -5,14 +5,13 @@ use overhear_cli::GlobalArgs;
 #[command(
     name = "overhear",
     version,
-    about = "システム音声を字幕にする語学学習アプリ。引数なしで起動するとアプリを開く",
-    subcommand_required = true
+    about = "Language learning desktop app that turns system audio into subtitles"
 )]
 pub struct Cli {
     #[command(flatten)]
     pub global: GlobalArgs,
     #[command(subcommand)]
-    pub command: Command,
+    pub command: Option<Command>,
 }
 
 #[derive(Subcommand, Debug)]
@@ -56,8 +55,15 @@ mod tests {
         let Parsed::Run(cli) = parse::<Cli>(argv(&["app", "start-app", "--autostart"])) else {
             panic!("expected run");
         };
-        let Command::App(AppCommand::StartApp(args)) = cli.command;
+        let Some(Command::App(AppCommand::StartApp(args))) = cli.command else { panic!("expected subcommand"); };
         assert!(args.autostart);
+    }
+
+    #[test]
+    fn accepts_global_flags_without_subcommand() {
+        let Parsed::Run(cli) = parse::<Cli>(argv(&["--debug"])) else { panic!("expected run"); };
+        assert!(cli.global.debug);
+        assert!(cli.command.is_none());
     }
 
     #[test]
