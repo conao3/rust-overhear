@@ -6,6 +6,7 @@
 }:
 let
   inherit (pkgs) lib;
+  workspaceVersion = (lib.importTOML ../Cargo.toml).workspace.package.version;
   craneLib = (crane.mkLib pkgs).overrideToolchain pkgs.rustToolchain;
   source =
     fileset:
@@ -35,11 +36,12 @@ let
       ../index.html
       ../caption.html
       ../src
+      ../scripts
     ]
   );
   frontend = pkgs.stdenvNoCC.mkDerivation (finalAttrs: {
     pname = "overhear-frontend";
-    version = "0.1.0";
+    version = workspaceVersion;
     src = frontendSrc;
     pnpmDeps = pkgs.fetchPnpmDeps {
       inherit (finalAttrs) pname version;
@@ -58,6 +60,12 @@ let
       overhearPnpm
       pnpmConfigHook
     ];
+    doCheck = true;
+    checkPhase = ''
+      runHook preCheck
+      pnpm test
+      runHook postCheck
+    '';
     buildPhase = ''
       runHook preBuild
       pnpm build
@@ -71,7 +79,7 @@ let
   });
   commonArgs = {
     pname = "overhear";
-    version = "0.1.0";
+    version = workspaceVersion;
     src = rustSrc;
     cargoVendorDir = pkgs.rustPlatform.importCargoLock { lockFile = ../Cargo.lock; };
     cargoExtraArgs = "--locked --workspace --features overhear/custom-protocol";
@@ -109,6 +117,7 @@ let
       '';
       preCheck = ''
         export SSL_CERT_FILE="${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt"
+        export OVERHEAR_REQUIRE_BUNDLED_DICTS=1
         export EJDICT_PATH="${pkgs.ejdict}/ejdict-hand-utf8.txt"
         export WORDNET_DICT_DIR="${pkgs.wordnet}/dict"
         export WORDNET_JA_PATH="${pkgs.wordnet-ja}"
@@ -140,7 +149,7 @@ let
       '';
       passthru = { inherit cargoArtifacts frontend; };
       meta = {
-        description = "システム音声を常時文字起こしする語学学習用デスクトップアプリ";
+        description = "Language learning desktop app that transcribes system audio into live subtitles";
         homepage = "https://github.com/conao3/rust-overhear";
         license = lib.licenses.gpl3Only;
         mainProgram = "overhear";

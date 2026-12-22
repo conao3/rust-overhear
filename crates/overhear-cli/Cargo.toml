@@ -7,7 +7,7 @@ repository.workspace = true
 description = "AWS CLI style argument grammar shared by the overhear binaries"
 
 [dependencies]
-clap = { version = "4", features = ["derive"] }
+clap.workspace = true
 serde_json.workspace = true
 
 [dev-dependencies]

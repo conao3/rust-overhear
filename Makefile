@@ -33,3 +33,11 @@ fmt:
 clean:
 	cargo clean
 	rm -rf node_modules dist
+
+.PHONY: ci
+ci:
+	cargo fmt --all --check
+	cargo clippy --locked --workspace --all-targets --no-default-features --features overhear/custom-protocol -- -D warnings
+	CARGO_BUILD_JOBS=2 cargo test --locked --workspace --all-targets --no-default-features --features overhear/custom-protocol -- --test-threads=2
+	pnpm exec tsc --noEmit
+	pnpm test
