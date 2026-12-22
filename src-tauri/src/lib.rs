@@ -338,20 +338,34 @@ fn run(from_autostart: bool) {
 
             // サーバが落ちたら起動し直し、各ウィンドウを新しい接続先で読み込み直す。
             let reload_handle = handle.clone();
-            supervisor.watch(move |announce| {
-                let script = announce.reconnect_script();
-                *reload_handle
-                    .state::<std::sync::Mutex<server::Announce>>()
-                    .lock()
-                    .unwrap() = announce.clone();
-                for label in ["caption", "main"] {
-                    if let Some(window) = reload_handle.get_webview_window(label) {
-                        if let Err(err) = window.eval(&script) {
-                            tracing::warn!(%err, label, "ウィンドウを繋ぎ直せなかった");
+            let give_up_handle = handle.clone();
+            supervisor.watch(
+                move |announce| {
+                    let script = announce.reconnect_script();
+                    *reload_handle
+                        .state::<std::sync::Mutex<server::Announce>>()
+                        .lock()
+                        .unwrap() = announce.clone();
+                    for label in ["caption", "main"] {
+                        if let Some(window) = reload_handle.get_webview_window(label) {
+                            if let Err(err) = window.eval(&script) {
+                                tracing::warn!(%err, label, "failed to reconnect window");
+                            }
                         }
                     }
-                }
-            });
+                },
+                move |reason| {
+                    let detail = serde_json::Value::from(reason);
+                    let script = format!(
+                        "console.error({detail}); window.dispatchEvent(new CustomEvent('overhear:server-stopped', {{ detail: {detail} }}));"
+                    );
+                    for label in ["caption", "main"] {
+                        if let Some(window) = give_up_handle.get_webview_window(label) {
+                            let _ = window.eval(&script);
+                        }
+                    }
+                },
+            );
             // サーバの寿命をアプリに合わせる。
             app.manage(supervisor);
             Ok(())

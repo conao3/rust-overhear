@@ -1,24 +1,27 @@
-//! overhear-server の起動と監視。
+//! Spawning and supervising `overhear-server`.
 //!
-//! サーバが落ちたら起動し直す。ポートとトークンは起動ごとに変わるので、
-//! 新しい接続情報をウィンドウへ渡してページを読み込み直す。
+//! When the server exits unexpectedly, the supervisor restarts it with
+//! exponential backoff and reloads open webviews with the new endpoint.
 
 use std::collections::VecDeque;
+use std::io;
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use anyhow::{Context, Result, anyhow};
+use anyhow::{anyhow, Context, Result};
 use overhear_core::child::die_with_parent;
 use serde::Deserialize;
 
-/// この時間の中でこれ以上落ちたら、起動し直すのをやめる。
+/// Stop restarting after this many crashes inside `RESTART_WINDOW`.
 const RESTART_WINDOW: Duration = Duration::from_secs(60);
 const MAX_RESTARTS_IN_WINDOW: usize = 5;
+const ANNOUNCE_TIMEOUT: Duration = Duration::from_secs(60);
+const MAX_BACKOFF: Duration = Duration::from_secs(30);
 
-/// ページを読み込み直しても接続情報が残るよう、sessionStorage に置くキー。
+/// `sessionStorage` key so the endpoint survives reloads.
 const ENDPOINT_KEY: &str = "overhear-endpoint";
 
 #[derive(Debug, Clone, Deserialize)]
@@ -38,10 +41,8 @@ impl Announce {
         })
     }
 
-    /// フロントは `window.__OVERHEAR__` から接続先とトークンを読む。
-    ///
-    /// サーバを起動し直したあとは sessionStorage に新しい値が入っているので、
-    /// そちらを優先する。
+    /// The frontend reads its initial endpoint and token from `window.__OVERHEAR__`.
+    /// After a restart, `sessionStorage` holds the newer endpoint.
     pub fn init_script(&self) -> String {
         format!(
             "window.__OVERHEAR__ = JSON.parse(sessionStorage.getItem({key}) ?? 'null') ?? {payload};",
@@ -50,7 +51,7 @@ impl Announce {
         )
     }
 
-    /// 起動し直したサーバへ繋ぎ替えるためにウィンドウで実行する JS。
+    /// JavaScript executed in webviews to reconnect to a restarted server.
     pub fn reconnect_script(&self) -> String {
         format!(
             "sessionStorage.setItem({key}, {value}); location.reload();",
@@ -60,48 +61,79 @@ impl Announce {
     }
 }
 
-/// overhear-server の実体を探す。開発中は同じ target ディレクトリに並ぶ。
+fn kill_and_wait(child: &mut Child) {
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+fn restart_backoff(attempt: usize) -> Duration {
+    let secs = 1u64.checked_shl(attempt.min(5) as u32).unwrap_or(30);
+    Duration::from_secs(secs).min(MAX_BACKOFF)
+}
+
+/// Locate the sibling `overhear-server` binary next to the current executable.
 fn server_binary() -> Result<PathBuf> {
     let exe = std::env::current_exe().context("current_exe")?;
     let sibling = exe
         .parent()
         .map(|dir| dir.join("overhear-server"))
         .filter(|p| p.exists());
-    sibling.ok_or_else(|| anyhow!("overhear-server が見つからない (先に cargo build すること)"))
+    sibling.ok_or_else(|| anyhow!("overhear-server not found (run cargo build first)"))
 }
 
-/// サーバを起動し、標準出力の先頭に出る接続情報 (JSON) を受け取る。
-fn spawn() -> Result<(Announce, Child)> {
-    let bin = server_binary()?;
-    let mut command = Command::new(&bin);
-    command
-        .args(["server", "start-server", "--output", "json"])
-        .stdout(Stdio::piped())
-        .stderr(Stdio::inherit());
-    // アプリが SIGKILL されても、april を抱えたサーバが残らないようにする。
+fn spawn_command(mut command: Command, timeout: Duration) -> Result<(Announce, Child)> {
+    command.stdout(Stdio::piped()).stderr(Stdio::inherit());
     let mut child = die_with_parent(&mut command)
         .spawn()
-        .with_context(|| format!("{} の起動", bin.display()))?;
+        .context("failed to spawn child process")?;
 
-    let stdout = child.stdout.take().context("サーバの stdout が取れない")?;
-    // サーバはログを stderr に出すので、stdout の先頭が接続情報の JSON になる。
-    let announce = serde_json::Deserializer::from_reader(stdout)
-        .into_iter::<Announce>()
-        .next();
-    match announce {
-        Some(Ok(announce)) => Ok((announce, child)),
-        Some(Err(err)) => {
-            let _ = child.kill();
-            Err(anyhow!("サーバの接続情報を読めない: {err}"))
-        }
+    let mut stdout = match child.stdout.take() {
+        Some(stdout) => stdout,
         None => {
-            let _ = child.kill();
-            Err(anyhow!("サーバが接続情報を出力しなかった"))
+            kill_and_wait(&mut child);
+            return Err(anyhow!("failed to capture server stdout"));
+        }
+    };
+
+    // Read the announce JSON on a separate thread and then drain stdout to sink
+    // so the server never hits SIGPIPE if anything writes to stdout later.
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        let mut de = serde_json::Deserializer::from_reader(&mut stdout);
+        let result = Announce::deserialize(&mut de);
+        let _ = tx.send(result);
+        let _ = io::copy(&mut stdout, &mut io::sink());
+    });
+
+    match rx.recv_timeout(timeout) {
+        Ok(Ok(announce)) => Ok((announce, child)),
+        Ok(Err(err)) => {
+            kill_and_wait(&mut child);
+            Err(anyhow!("failed to parse server announce JSON: {err}"))
+        }
+        Err(mpsc::RecvTimeoutError::Timeout) => {
+            kill_and_wait(&mut child);
+            Err(anyhow!(
+                "timed out waiting for server announce JSON after {timeout:?}"
+            ))
+        }
+        Err(mpsc::RecvTimeoutError::Disconnected) => {
+            kill_and_wait(&mut child);
+            Err(anyhow!("server closed stdout before announcing endpoint"))
         }
     }
 }
 
-/// サーバの子プロセスを持ち、落ちたら起動し直す。
+/// Spawn `overhear-server` and read its leading announce JSON from stdout.
+fn spawn() -> Result<(Announce, Child)> {
+    let bin = server_binary()?;
+    let mut command = Command::new(&bin);
+    command.args(["server", "start-server", "--output", "json"]);
+    spawn_command(command, ANNOUNCE_TIMEOUT)
+        .with_context(|| format!("failed to start {}", bin.display()))
+}
+
+/// Owns the `overhear-server` child process and restarts it on unexpected exit.
 pub struct Supervisor {
     child: Mutex<Option<Child>>,
     stopping: AtomicBool,
@@ -117,8 +149,13 @@ impl Supervisor {
         Ok((supervisor, announce))
     }
 
-    /// 監視スレッドを立てる。起動し直すたびに `on_restart` へ新しい接続情報を渡す。
-    pub fn watch(self: &Arc<Self>, on_restart: impl Fn(&Announce) + Send + 'static) {
+    /// Watch the server child process and invoke `on_restart` on each restart
+    /// or `on_give_up` when the restart limit is exceeded.
+    pub fn watch(
+        self: &Arc<Self>,
+        on_restart: impl Fn(&Announce) + Send + 'static,
+        on_give_up: impl Fn(&str) + Send + 'static,
+    ) {
         let this = Arc::clone(self);
         std::thread::spawn(move || {
             let mut restarts: VecDeque<Instant> = VecDeque::new();
@@ -136,39 +173,51 @@ impl Supervisor {
                         _ => continue,
                     }
                 };
-                tracing::warn!(%status, "overhear-server が終了した");
+                tracing::warn!(%status, "overhear-server exited");
 
                 let now = Instant::now();
                 restarts.retain(|t| now.duration_since(*t) < RESTART_WINDOW);
                 if restarts.len() >= MAX_RESTARTS_IN_WINDOW {
-                    tracing::error!(
-                        "overhear-server が短い間に落ち続けるので、起動し直すのをやめる"
-                    );
+                    let msg = "overhear-server crashed repeatedly; giving up restarts";
+                    tracing::error!("{msg}");
+                    on_give_up(msg);
                     return;
                 }
+                let backoff = restart_backoff(restarts.len());
                 restarts.push_back(now);
+                std::thread::sleep(backoff);
+                if this.stopping.load(Ordering::Relaxed) {
+                    return;
+                }
 
                 match spawn() {
-                    Ok((announce, child)) => {
+                    Ok((announce, mut child)) => {
+                        if this.stopping.load(Ordering::Relaxed) {
+                            kill_and_wait(&mut child);
+                            return;
+                        }
                         if let Ok(mut slot) = this.child.lock() {
+                            if this.stopping.load(Ordering::Relaxed) {
+                                kill_and_wait(&mut child);
+                                return;
+                            }
                             *slot = Some(child);
                         }
-                        tracing::info!(endpoint = %announce.graphql_url, "overhear-server を起動し直した");
+                        tracing::info!(endpoint = %announce.graphql_url, "restarted overhear-server");
                         on_restart(&announce);
                     }
-                    Err(err) => tracing::warn!(%err, "overhear-server を起動し直せなかった"),
+                    Err(err) => tracing::warn!(%err, "failed to restart overhear-server"),
                 }
             }
         });
     }
 
-    /// サーバを止め、以後は起動し直さない。アプリの終了時に呼ぶ。
+    /// Stop the server and prevent further restarts.
     pub fn stop(&self) {
         self.stopping.store(true, Ordering::Relaxed);
         if let Ok(mut slot) = self.child.lock() {
             if let Some(mut child) = slot.take() {
-                let _ = child.kill();
-                let _ = child.wait();
+                kill_and_wait(&mut child);
             }
         }
     }
@@ -190,9 +239,43 @@ mod tests {
             "window.__OVERHEAR__ = JSON.parse(sessionStorage.getItem(\"overhear-endpoint\")"
         ));
         assert!(init.contains("\"token\":\"t\""));
-        // sessionStorage には JSON を文字列として入れる。
         let reconnect = announce.reconnect_script();
         assert!(reconnect.contains(r#"sessionStorage.setItem("overhear-endpoint", "{\"graphql\""#));
         assert!(reconnect.ends_with("location.reload();"));
+    }
+
+    #[test]
+    fn spawn_command_times_out_and_reaps_child() {
+        let mut cmd = Command::new("sh");
+        cmd.args(["-c", "sleep 10"]);
+        let started = Instant::now();
+        let err = spawn_command(cmd, Duration::from_millis(200)).unwrap_err();
+        assert!(started.elapsed() < Duration::from_secs(3));
+        assert!(err.to_string().contains("timed out"));
+    }
+
+    #[test]
+    fn spawn_command_rejects_invalid_json() {
+        let mut cmd = Command::new("sh");
+        cmd.args(["-c", "echo not-json"]);
+        let err = spawn_command(cmd, Duration::from_secs(2)).unwrap_err();
+        assert!(err.to_string().contains("parse"));
+    }
+
+    #[test]
+    fn spawn_command_handles_immediate_exit() {
+        let mut cmd = Command::new("sh");
+        cmd.args(["-c", "exit 1"]);
+        let err = spawn_command(cmd, Duration::from_secs(2)).unwrap_err();
+        assert!(err.to_string().contains("parse") || err.to_string().contains("closed"));
+    }
+
+    #[test]
+    fn backoff_grows_and_caps() {
+        assert_eq!(restart_backoff(0), Duration::from_secs(1));
+        assert_eq!(restart_backoff(1), Duration::from_secs(2));
+        assert_eq!(restart_backoff(2), Duration::from_secs(4));
+        assert_eq!(restart_backoff(5), Duration::from_secs(30));
+        assert_eq!(restart_backoff(10), Duration::from_secs(30));
     }
 }
