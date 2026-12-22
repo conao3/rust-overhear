@@ -217,8 +217,30 @@ impl Dictionary for EjDict {
 mod tests {
     use super::*;
 
+    fn require_bundled_dicts() -> bool {
+        std::env::var("OVERHEAR_REQUIRE_BUNDLED_DICTS").as_deref() == Ok("1")
+    }
+
     fn dict() -> Option<EjDict> {
-        EjDict::from_env().ok()
+        match EjDict::from_env() {
+            Ok(dict) => Some(dict),
+            Err(err) if require_bundled_dicts() => {
+                panic!("OVERHEAR_REQUIRE_BUNDLED_DICTS=1 but EJDICT_PATH failed: {err}")
+            }
+            Err(_) => None,
+        }
+    }
+
+    #[test]
+    fn parses_self_contained_fixture() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let path = dir.path().join("ejdict.txt");
+        std::fs::write(&path, "dog\t犬\ncolour\t=color\ncolor\t色\n").unwrap();
+        let dict = EjDict::open(&path).unwrap();
+        let entries = dict.lookup("dog");
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].lemma, "dog");
+        assert!(entries[0].senses[0].definition.contains("犬"));
     }
 
     #[test]

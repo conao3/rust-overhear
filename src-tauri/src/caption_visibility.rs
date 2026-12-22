@@ -50,7 +50,8 @@ mod tests {
 
     #[test]
     fn visibility_survives_restart_and_defaults_to_shown() {
-        let dir = std::env::temp_dir().join(format!("overhear-caption-{}", std::process::id()));
+        let temp = tempfile::TempDir::new().unwrap();
+        let dir = temp.path().to_path_buf();
         let state = CaptionVisibility::load(dir.clone());
         assert!(state.visible());
         state.save(false).unwrap();
@@ -61,6 +62,5 @@ mod tests {
         assert!(CaptionVisibility::load(dir.clone()).visible());
         std::fs::write(dir.join("caption-visible.json"), "invalid").unwrap();
         assert!(CaptionVisibility::load(dir.clone()).visible());
-        std::fs::remove_dir_all(dir).unwrap();
     }
 }

@@ -339,8 +339,45 @@ fn read_synset(reader: &mut BufReader<File>, offset: u64, self_lemma: &str) -> O
 mod tests {
     use super::*;
 
+    fn require_bundled_dicts() -> bool {
+        std::env::var("OVERHEAR_REQUIRE_BUNDLED_DICTS").as_deref() == Ok("1")
+    }
+
     fn wordnet() -> Option<WordNet> {
-        WordNet::from_env().ok()
+        match WordNet::from_env() {
+            Ok(wn) => Some(wn),
+            Err(err) if require_bundled_dicts() => {
+                panic!("OVERHEAR_REQUIRE_BUNDLED_DICTS=1 but WORDNET_DICT_DIR failed: {err}")
+            }
+            Err(_) => None,
+        }
+    }
+
+    #[test]
+    fn parses_self_contained_fixture_with_long_gloss_and_semicolons() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let long_pad = "a".repeat(9_000);
+        let data_line = format!(
+            "00000000 00 n 02 dog 0 hound 0 000 | domesticated canine; \"one; two\"; {long_pad}\n"
+        );
+        std::fs::write(dir.path().join("data.noun"), &data_line).unwrap();
+        std::fs::write(
+            dir.path().join("index.noun"),
+            "dog n 1 0 1 1 00000000\n",
+        )
+        .unwrap();
+        for suffix in ["verb", "adj", "adv"] {
+            std::fs::write(dir.path().join(format!("index.{suffix}")), "").unwrap();
+            std::fs::write(dir.path().join(format!("data.{suffix}")), "").unwrap();
+        }
+        let wn = WordNet::open(dir.path()).unwrap();
+        let entries = wn.lookup("dog");
+        assert_eq!(entries.len(), 1);
+        let sense = &entries[0].senses[0];
+        assert!(sense.definition.contains("domesticated canine"));
+        assert!(sense.definition.contains(&long_pad));
+        assert_eq!(sense.examples, vec!["one; two"]);
+        assert_eq!(sense.synonyms, vec!["hound"]);
     }
 
     #[test]

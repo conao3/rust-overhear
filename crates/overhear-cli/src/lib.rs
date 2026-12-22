@@ -353,11 +353,11 @@ mod tests {
 
     #[test]
     fn file_prefix_reads_value() {
-        let path = std::env::temp_dir().join(format!("overhear-cli-{}", std::process::id()));
+        let dir = tempfile::TempDir::new().unwrap();
+        let path = dir.path().join("port.txt");
         std::fs::write(&path, "7777\n").unwrap();
         let value = format!("file://{}", path.display());
         let args = run_ok(&["thing", "get-thing", "--port", &value]);
-        std::fs::remove_file(&path).unwrap();
         assert_eq!(args.port, Some(7777));
     }
 

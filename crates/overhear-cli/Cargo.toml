@@ -9,3 +9,6 @@ description = "AWS CLI style argument grammar shared by the overhear binaries"
 [dependencies]
 clap = { version = "4", features = ["derive"] }
 serde_json.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

@@ -277,4 +277,37 @@ mod tests {
         assert_eq!(gate.admit(&loud(), false), vec![loud()]);
         assert_eq!(gate.skipped_samples(), 100);
     }
+
+    #[test]
+    fn randomized_sample_conservation_and_clock_monotonicity() {
+        let mut seed: u64 = 0x9e37_79b9_7f4a_7c15;
+        let mut next_u64 = || {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            seed
+        };
+        let sample_rate = 16_000u32;
+        for _case in 0..32 {
+            let mut gate = SilenceGate::new(DEFAULT_THRESHOLD, sample_rate);
+            let mut clock = ClockMap::default();
+            let mut total_in: u64 = 0;
+            let mut total_fed: u64 = 0;
+            let mut prev_abs_ms: u64 = 0;
+            for _step in 0..80 {
+                let len = ((next_u64() % 512) + 1) as usize;
+                let loud = (next_u64() % 3) == 0;
+                let muted = (next_u64() % 8) == 0;
+                let sample = if loud { 5000 } else { 10 };
+                let chunk = vec![sample; len];
+                total_in += len as u64;
+                for piece in gate.admit(&chunk, muted) {
+                    total_fed += piece.len() as u64;
+                    clock.record(total_fed, gate.skipped_samples());
+                }
+                let abs_ms = clock.to_absolute_ms(total_fed * 1000 / sample_rate as u64, sample_rate);
+                assert!(abs_ms >= prev_abs_ms, "clock went backwards: {abs_ms} < {prev_abs_ms}");
+                prev_abs_ms = abs_ms;
+            }
+            assert_eq!(gate.skipped_samples() + total_fed, total_in);
+        }
+    }
 }
