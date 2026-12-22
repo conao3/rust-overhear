@@ -90,7 +90,7 @@ impl Translator for DeeplTranslator {
             .form(&form)
             .send()
             .await
-            .map_err(|e| TranslateError::Unavailable(e.to_string()))?;
+            .map_err(|e| TranslateError::Unavailable(e.without_url().to_string()))?;
 
         if !resp.status().is_success() {
             return Err(TranslateError::Failed(format!("HTTP {}", resp.status())));
@@ -98,7 +98,7 @@ impl Translator for DeeplTranslator {
         let parsed: DeeplResponse = resp
             .json()
             .await
-            .map_err(|e| TranslateError::Failed(e.to_string()))?;
+            .map_err(|e| TranslateError::Failed(e.without_url().to_string()))?;
         parsed
             .translations
             .into_iter()

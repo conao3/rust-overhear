@@ -15,6 +15,7 @@ const ENDPOINT: &str = "https://translation.googleapis.com/language/translate/v2
 pub struct GoogleTranslator {
     keys: Arc<ApiKeys>,
     client: reqwest::Client,
+    endpoint: String,
 }
 
 #[derive(Deserialize)]
@@ -35,9 +36,14 @@ struct GoogleTranslation {
 
 impl GoogleTranslator {
     pub fn new(keys: Arc<ApiKeys>) -> Self {
+        Self::with_endpoint(keys, ENDPOINT)
+    }
+
+    pub fn with_endpoint(keys: Arc<ApiKeys>, endpoint: impl Into<String>) -> Self {
         Self {
             keys,
             client: reqwest::Client::new(),
+            endpoint: endpoint.into(),
         }
     }
 }
@@ -84,12 +90,12 @@ impl Translator for GoogleTranslator {
 
         let resp = self
             .client
-            .post(ENDPOINT)
-            .query(&[("key", key)])
+            .post(&self.endpoint)
+            .header("X-Goog-Api-Key", key)
             .json(&body)
             .send()
             .await
-            .map_err(|e| TranslateError::Unavailable(e.to_string()))?;
+            .map_err(|e| TranslateError::Unavailable(e.without_url().to_string()))?;
 
         if !resp.status().is_success() {
             return Err(TranslateError::Failed(format!("HTTP {}", resp.status())));
@@ -97,7 +103,7 @@ impl Translator for GoogleTranslator {
         let parsed: GoogleResponse = resp
             .json()
             .await
-            .map_err(|e| TranslateError::Failed(e.to_string()))?;
+            .map_err(|e| TranslateError::Failed(e.without_url().to_string()))?;
         parsed
             .data
             .translations
@@ -105,5 +111,81 @@ impl Translator for GoogleTranslator {
             .next()
             .map(|t| t.translated_text)
             .ok_or_else(|| TranslateError::Failed("訳文が空だった".into()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::secrets::tests::MemoryBackend;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+
+    #[tokio::test]
+    async fn sends_api_key_in_header_not_query() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut buf = vec![0u8; 4096];
+            let n = stream.read(&mut buf).await.unwrap();
+            let req = String::from_utf8_lossy(&buf[..n]).to_string();
+            let body = r#"{"data":{"translations":[{"translatedText":"こんにちは"}]}}"#;
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            );
+            stream.write_all(resp.as_bytes()).await.unwrap();
+            req
+        });
+
+        let keys = ApiKeys::load(Box::new(MemoryBackend::default()), &[]).unwrap();
+        keys.set("google", "super-secret-key").unwrap();
+        let translator = GoogleTranslator::with_endpoint(
+            Arc::new(keys),
+            format!("http://{addr}/language/translate/v2"),
+        );
+        let out = translator
+            .translate(&TranslateRequest {
+                text: "Hello".into(),
+                source_lang: Some("en".into()),
+                target_lang: "ja".into(),
+            })
+            .await
+            .unwrap();
+        assert_eq!(out, "こんにちは");
+
+        let req = server.await.unwrap();
+        let lower = req.to_ascii_lowercase();
+        let first_line = req.lines().next().unwrap_or("");
+        assert!(!first_line.contains("super-secret-key"));
+        assert!(!first_line.contains("key="));
+        assert!(lower.contains("x-goog-api-key: super-secret-key"));
+    }
+
+    #[tokio::test]
+    async fn unavailable_error_omits_url_and_key() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        drop(listener);
+
+        let keys = ApiKeys::load(Box::new(MemoryBackend::default()), &[]).unwrap();
+        keys.set("google", "super-secret-key").unwrap();
+        let translator = GoogleTranslator::with_endpoint(
+            Arc::new(keys),
+            format!("http://{addr}/translate?key=super-secret-key"),
+        );
+        let err = translator
+            .translate(&TranslateRequest {
+                text: "Hello".into(),
+                source_lang: None,
+                target_lang: "ja".into(),
+            })
+            .await
+            .unwrap_err();
+        let msg = err.to_string();
+        assert!(!msg.contains("super-secret-key"));
+        assert!(!msg.contains(&format!("http://{addr}")));
     }
 }

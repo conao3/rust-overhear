@@ -50,16 +50,35 @@ fn random_token() -> String {
         .collect()
 }
 
-/// Authorization ヘッダのトークンを検証する。
-fn header_token_ok(state: &AppState, headers: &HeaderMap) -> bool {
-    let Some(expected) = &state.token else {
+/// Constant-time comparison for authentication tokens.
+fn token_matches(provided: &str, expected: &str) -> bool {
+    let a = provided.as_bytes();
+    let b = expected.as_bytes();
+    let max_len = a.len().max(b.len());
+    let mut diff = a.len() ^ b.len();
+    for i in 0..max_len {
+        let ab = a.get(i).copied().unwrap_or(0);
+        let bb = b.get(i).copied().unwrap_or(0);
+        diff |= usize::from(ab ^ bb);
+    }
+    diff == 0
+}
+
+fn header_matches_token(headers: &HeaderMap, expected: Option<&str>) -> bool {
+    let Some(expected) = expected else {
         return true; // --no-auth
     };
     headers
         .get(header::AUTHORIZATION)
         .and_then(|v| v.to_str().ok())
-        .map(|v| v.trim_start_matches("Bearer ").trim() == expected)
-        .unwrap_or(false)
+        .and_then(|v| v.strip_prefix("Bearer "))
+        .map(str::trim)
+        .is_some_and(|provided| token_matches(provided, expected))
+}
+
+/// Validate the Authorization header token.
+fn header_token_ok(state: &AppState, headers: &HeaderMap) -> bool {
+    header_matches_token(headers, state.token.as_deref())
 }
 
 async fn graphql_handler(
@@ -94,7 +113,7 @@ async fn graphql_ws_handler(
                             return Ok(Data::default());
                         };
                         let provided = value.get("token").and_then(|v| v.as_str());
-                        if provided == Some(expected.as_str()) {
+                        if provided.is_some_and(|p| token_matches(p, &expected)) {
                             Ok(Data::default())
                         } else {
                             Err(async_graphql::Error::new("invalid token"))
@@ -310,4 +329,47 @@ fn main() {
         std::env::args_os().collect(),
         execute,
     ));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::http::HeaderValue;
+
+    #[test]
+    fn bearer_header_validation_is_strict() {
+        let mut headers = HeaderMap::new();
+        assert!(header_matches_token(&headers, None));
+        assert!(!header_matches_token(&headers, Some("secret")));
+
+        headers.insert(header::AUTHORIZATION, HeaderValue::from_static("secret"));
+        assert!(!header_matches_token(&headers, Some("secret")));
+
+        headers.insert(
+            header::AUTHORIZATION,
+            HeaderValue::from_static("Bearer Bearer secret"),
+        );
+        assert!(!header_matches_token(&headers, Some("secret")));
+
+        headers.insert(
+            header::AUTHORIZATION,
+            HeaderValue::from_static("Bearer wrong"),
+        );
+        assert!(!header_matches_token(&headers, Some("secret")));
+
+        headers.insert(
+            header::AUTHORIZATION,
+            HeaderValue::from_static("Bearer secret"),
+        );
+        assert!(header_matches_token(&headers, Some("secret")));
+    }
+
+    #[test]
+    fn token_matches_checks_equality_and_length() {
+        assert!(token_matches("abc123", "abc123"));
+        assert!(!token_matches("abc123", "abc124"));
+        assert!(!token_matches("abc", "abc123"));
+        assert!(!token_matches("abc123", "abc"));
+        assert!(token_matches("", ""));
+    }
 }

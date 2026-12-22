@@ -89,10 +89,13 @@ impl OllamaTranslator {
             .get(format!("{}/api/tags", self.endpoint))
             .send()
             .await
+            .map_err(|e| anyhow::anyhow!(e.without_url().to_string()))
             .with_context(|| format!("{} に接続できない", self.endpoint))?
-            .error_for_status()?
+            .error_for_status()
+            .map_err(|e| anyhow::anyhow!(e.without_url().to_string()))?
             .json()
-            .await?;
+            .await
+            .map_err(|e| anyhow::anyhow!(e.without_url().to_string()))?;
         Ok(tags.models.into_iter().map(|m| m.name).collect())
     }
 
@@ -124,7 +127,7 @@ impl OllamaTranslator {
             .json(&body)
             .send()
             .await
-            .map_err(|e| TranslateError::Unavailable(e.to_string()))?;
+            .map_err(|e| TranslateError::Unavailable(e.without_url().to_string()))?;
 
         if !resp.status().is_success() {
             return Err(TranslateError::Failed(format!("HTTP {}", resp.status())));
@@ -132,7 +135,7 @@ impl OllamaTranslator {
         let parsed: GenerateResponse = resp
             .json()
             .await
-            .map_err(|e| TranslateError::Failed(e.to_string()))?;
+            .map_err(|e| TranslateError::Failed(e.without_url().to_string()))?;
         Ok(parsed.response.trim().to_string())
     }
 }
