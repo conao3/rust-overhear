@@ -1,8 +1,8 @@
-//! 音声認識エンジンの抽象。
+//! Speech recognition engine abstraction.
 //!
-//! 翻訳と同じくストラテジーパターンにしてある。two-pass ASR
-//! (april-asr で即時 → whisper.cpp で確定文に差し替え) は複数エンジンを
-//! 前提とするため、呼び出し側はどの実装が動いているかを知らない。
+//! Uses a strategy pattern like translation so two-pass ASR (immediate hypotheses
+//! from `april-asr` followed by finalized replacements from `whisper.cpp`) hides
+//! concrete engines behind a common trait.
 
 use anyhow::Result;
 
@@ -11,28 +11,34 @@ pub mod april;
 pub mod mock;
 pub mod whisper;
 
+/// Average delay between spoken audio onset and `april-asr` token timestamps.
+///
+/// Subtracted after `ClockMap::to_absolute_ms` so whisper audio slices do not
+/// clip the start of an utterance or bleed into the next sentence.
+pub const APRIL_TOKEN_LATENCY_MS: u64 = 400;
+
 #[derive(Debug, Clone)]
 pub struct AsrToken {
-    /// エンジンが返した生のトークン。april-asr は語頭を先頭の空白で表す。
+    /// Raw token returned by the engine (`april-asr` marks word starts with a leading space).
     pub raw: String,
-    /// 表示/辞書引き用に trim した語。
+    /// Trimmed token surface used for display and dictionary lookup.
     pub surface: String,
     pub logprob: f32,
     pub word_boundary: bool,
     pub sentence_end: bool,
-    /// その語が話された位置。セッションに供給した音声の累積 ms で表す。
+    /// Cumulative milliseconds of audio fed into the ASR session when this token occurred.
     pub time_ms: u64,
 }
 
 #[derive(Debug, Clone)]
 pub enum AsrEvent {
-    /// 途中経過。後続の Partial / Final が同じ発話を上書きする。
+    /// Interim hypothesis; subsequent `Partial` or `Final` events overwrite the same utterance.
     Partial { text: String, tokens: Vec<AsrToken> },
-    /// 確定。次の Partial は新しい発話として始まる。
+    /// Finalized utterance; the next `Partial` starts a new segment id.
     Final { text: String, tokens: Vec<AsrToken> },
-    /// 無音を検出した。
+    /// Silence detected by the engine.
     Silence,
-    /// 処理が実時間に追いつかない。
+    /// Engine could not keep up with real-time input.
     CantKeepUp,
 }
 
@@ -45,16 +51,17 @@ pub enum Fed {
 pub trait Recognizer: Send {
     fn id(&self) -> &'static str;
     fn sample_rate(&self) -> u32;
-    /// PCM16 mono を供給する。イベントは生成時に渡したチャネルへ流れる。
+    /// Feed mono PCM16 samples; recognition events are emitted to the channel passed at creation.
     ///
-    /// エンジンが処理に追いつけず音声を捨てたときは `Fed::Dropped` を返す。
-    /// 捨てた分はエンジンの時計が進まないので、呼び出し側が時間軸の差として数える。
+    /// Returns `Fed::Dropped` when the engine discards audio due to backpressure.
+    /// Dropped audio does not advance the engine's internal clock, so callers account
+    /// for the offset externally.
     fn feed(&mut self, pcm: &[i16]) -> Result<Fed>;
-    /// 未処理の音声を処理して確定結果を出させる。
+    /// Flush any buffered audio and emit final recognition results.
     fn flush(&mut self) -> Result<()>;
 }
 
-/// トークン列から表示用のテキストを組み立てる。
+/// Join raw tokens into display text.
 pub fn tokens_to_text(tokens: &[AsrToken]) -> String {
     let joined: String = tokens.iter().map(|t| t.raw.as_str()).collect();
     joined.trim().to_string()

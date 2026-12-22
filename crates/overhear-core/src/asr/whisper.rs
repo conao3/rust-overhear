@@ -1,11 +1,9 @@
-//! two-pass ASR の後段。april の即時出力を whisper.cpp の確定文へ差し替える。
+//! Second pass of two-pass ASR: replaces immediate `april-asr` output with
+//! punctuated `whisper.cpp` transcription.
 //!
-//! `whisper-server` を子プロセスとして 1 回だけ起動し、確定した segment の
-//! 音声を `/inference` へ投げる。モデルの読み込みが 1 度で済むので、
-//! segment ごとに `whisper-cli` を起動するより桁違いに速い。
-//!
-//! `pw-record` と同じく、まずは subprocess で始めて実用を優先している。
-//! in-process 化 (whisper-rs) はいつでもここの内側に閉じて差し替えられる。
+//! Spawns `whisper-server` once as a child process and sends finalized segment
+//! audio to `/inference`. Keeping the model resident avoids reloading weights on
+//! every utterance while isolating native inference inside a subprocess.
 
 use std::net::TcpListener;
 use std::os::unix::process::CommandExt;
@@ -18,7 +16,7 @@ use serde::Deserialize;
 use crate::child::die_with_parent;
 use crate::ring::encode_wav;
 
-/// 発話の直前を少し含めて切り出す。先頭が欠けた音声は認識が落ちる。
+/// Include a short lead-in before speech onset so initial consonants are not clipped.
 const LEAD_IN_MS: u64 = 200;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
@@ -31,7 +29,7 @@ struct InferenceResponse {
 pub struct WhisperRefiner {
     endpoint: String,
     client: reqwest::Client,
-    /// Drop でサーバを道連れにする。
+    /// Terminated and reaped when `WhisperRefiner` is dropped.
     child: Child,
 }
 
@@ -42,15 +40,14 @@ impl Drop for WhisperRefiner {
     }
 }
 
-/// 空いているポートを 1 つ選ぶ。whisper-server は 0 番を解釈しないため、
-/// 一度 bind して番号だけ取り、すぐ手放す。
+/// Pick an ephemeral localhost port; `whisper-server` does not interpret `--port 0`.
 fn pick_port() -> Result<u16> {
     let listener = TcpListener::bind("127.0.0.1:0").context("空きポートの確保")?;
     Ok(listener.local_addr()?.port())
 }
 
 impl WhisperRefiner {
-    /// `WHISPER_MODEL_PATH` のモデルで whisper-server を起動する。
+    /// Spawn `whisper-server` with the model path from `WHISPER_MODEL_PATH`.
     pub fn spawn_from_env(threads: usize) -> Result<Self> {
         let model = std::env::var("WHISPER_MODEL_PATH")
             .context("WHISPER_MODEL_PATH が未設定 (nix develop の外で実行していないか)")?;
@@ -81,7 +78,7 @@ impl WhisperRefiner {
                 Ok(())
             });
         }
-        // 親が落ちても whisper-server が残らないようにする。
+        // Ensure `whisper-server` is killed if the parent exits abruptly.
         let child = die_with_parent(&mut command)
             .spawn()
             .context("whisper-server の起動に失敗した (PATH にあるか)")?;
@@ -99,6 +96,30 @@ impl WhisperRefiner {
         })
     }
 
+    #[cfg(test)]
+    pub(crate) fn for_test(endpoint: String, child: Child) -> Self {
+        let client = reqwest::Client::builder()
+            .connect_timeout(Duration::from_millis(500))
+            .timeout(Duration::from_secs(2))
+            .build()
+            .unwrap();
+        Self {
+            endpoint,
+            client,
+            child,
+        }
+    }
+
+    /// Verify that the `whisper-server` child process is still running.
+    pub fn check_alive(&mut self) -> Result<()> {
+        if let Some(status) = self.child.try_wait()? {
+            return Err(anyhow!(
+                "whisper-server exited unexpectedly with status {status}"
+            ));
+        }
+        Ok(())
+    }
+
     /// Wait until the server responds or exit early if the child process dies.
     pub async fn wait_ready(&mut self, timeout: Duration) -> Result<()> {
         let deadline = std::time::Instant::now() + timeout;
@@ -114,7 +135,7 @@ impl WhisperRefiner {
         Err(anyhow!("whisper-server did not become ready in time"))
     }
 
-    /// PCM16 mono を投げて確定文を受け取る。
+    /// Send mono PCM16 audio to `/inference` and return normalized refined text.
     pub async fn refine(&self, pcm: &[i16], sample_rate: u32) -> Result<String> {
         if pcm.is_empty() {
             return Err(anyhow!("音声が空"));
@@ -144,21 +165,20 @@ impl WhisperRefiner {
         Ok(strip_non_speech(&normalize(&parsed.text)))
     }
 
-    /// 切り出しの開始位置。発話の直前を少し含める。
+    /// Start timestamp for slicing audio, including a short pre-speech lead-in.
     pub fn lead_in(start_ms: u64) -> u64 {
         start_ms.saturating_sub(LEAD_IN_MS)
     }
 }
 
-/// whisper は行頭の空白と改行を挟んで返すので 1 行に畳む。
+/// Collapse leading spaces and line breaks returned by whisper into a single line.
 fn normalize(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// 非発話マーカー (`[MUSIC PLAYING]` / `(upbeat music)`) を落とす。
+/// Strip non-speech markers (`[MUSIC PLAYING]`, `(upbeat music)`) when mixed with speech.
 ///
-/// 発話に混ざっている場合だけ取り除き、全体がマーカーだけの区間は
-/// そのまま残す。台詞が無いことを字幕で示すほうが分かりやすいため。
+/// Marker-only segments are preserved verbatim so subtitles still indicate non-speech audio.
 fn strip_non_speech(text: &str) -> String {
     let stripped = remove_markers(text);
     if stripped.is_empty() {
@@ -168,7 +188,7 @@ fn strip_non_speech(text: &str) -> String {
     }
 }
 
-/// 非発話マーカーだけの文か (`[BLANK_AUDIO]` 等)。翻訳に回さない判定に使う。
+/// Return true if the text consists solely of non-speech markers (such as `[BLANK_AUDIO]`).
 pub fn is_non_speech(text: &str) -> bool {
     remove_markers(text).is_empty()
 }
@@ -212,7 +232,7 @@ mod tests {
 
     #[test]
     fn strips_markers_only_when_speech_remains() {
-        // 発話に混ざったマーカーは落とす
+        // Drop markers mixed with spoken dialogue.
         assert_eq!(
             strip_non_speech("[MUSIC PLAYING] I have to go now."),
             "I have to go now."
@@ -221,7 +241,7 @@ mod tests {
             strip_non_speech("Well (laughs) that is fine."),
             "Well that is fine."
         );
-        // 全体がマーカーなら残す (台詞が無いことを示すため)
+        // Preserve marker-only output so captions reflect non-dialogue audio.
         assert_eq!(strip_non_speech("(upbeat music)"), "(upbeat music)");
         assert_eq!(strip_non_speech("[MUSIC PLAYING]"), "[MUSIC PLAYING]");
     }
@@ -250,8 +270,25 @@ mod tests {
             child,
         };
         let started = std::time::Instant::now();
-        let err = refiner.wait_ready(Duration::from_secs(10)).await.unwrap_err();
+        let err = refiner
+            .wait_ready(Duration::from_secs(10))
+            .await
+            .unwrap_err();
         assert!(started.elapsed() < Duration::from_secs(3));
         assert!(err.to_string().contains("exited early"));
+    }
+
+    #[tokio::test]
+    async fn check_alive_detects_runtime_exit() {
+        let child = Command::new("sh")
+            .args(["-c", "sleep 0.05; exit 2"])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let mut refiner = WhisperRefiner::for_test("http://127.0.0.1:1".into(), child);
+        tokio::time::sleep(Duration::from_millis(120)).await;
+        let err = refiner.check_alive().unwrap_err();
+        assert!(err.to_string().contains("exited unexpectedly"));
     }
 }

@@ -1,9 +1,8 @@
-//! april-asr (`april_api.h`) への FFI。
+//! FFI bindings for `april-asr` (`april_api.h`).
 //!
-//! Rust バインディングが存在しないため、公開 C API を直接宣言する。
-//! 共有ライブラリ `libaprilasr.so` は nixpkgs の livecaptions の出力に
-//! 同梱されており、flake の devShell が `APRIL_LIB_DIR` で指す。
-//! モデルは `APRIL_MODEL_PATH`。
+//! No official Rust bindings exist, so the public C API is declared directly.
+//! In Nix builds, `libaprilasr.so` comes from the `livecaptions` package via
+//! `APRIL_LIB_DIR`, and the model path comes from `APRIL_MODEL_PATH`.
 
 use std::ffi::{CStr, CString, c_char, c_int, c_void};
 use std::path::Path;
@@ -12,7 +11,7 @@ use std::sync::Once;
 use anyhow::{Context, Result, anyhow};
 use tokio::sync::mpsc::UnboundedSender;
 
-use super::{AsrEvent, AsrToken, Fed, Recognizer, tokens_to_text};
+use super::{APRIL_TOKEN_LATENCY_MS, AsrEvent, AsrToken, Fed, Recognizer, tokens_to_text};
 
 const APRIL_VERSION: c_int = 1;
 
@@ -26,19 +25,14 @@ const LOG_LEVEL_ERROR: c_int = 3;
 const TOKEN_FLAG_WORD_BOUNDARY: c_int = 0x0000_0001;
 const TOKEN_FLAG_SENTENCE_END: c_int = 0x0000_0002;
 
-/// 処理はバックグラウンドスレッドへ委ね、追いつけなくても音声を早回ししない。
+/// Delegate processing to a background thread without time-stretching audio when behind.
 ///
-/// `ASYNC_RT` (0x1) は遅れると音声を sonic で早回しし、トークンの時刻が
-/// 早回し後の長さでしか進まなくなる。CPU が詰まるたびに時刻が実際より遅れて
-/// 戻らず、長く動かすほど whisper に渡す区間がずれていく。
+/// `ASYNC_RT` (`0x1`) speeds up audio via sonic under CPU load, causing token timestamps
+/// to advance only by the compressed duration and drift further behind real audio over time.
 const CONFIG_FLAG_ASYNC_NO_RT: c_int = 0x0000_0002;
 
-/// april がトークンに付ける時刻の、実際の発話からの遅れ。
-///
-/// 語を認識し終えた時点の時刻が付くため、発話の頭より 0.3〜0.6 秒遅い
-/// (whisper-cli の語単位タイムスタンプとの比較で平均 0.45 秒前後)。
-/// 引かずに区間を切ると、whisper に渡す音声の文頭が欠け、次の文の頭が混ざる。
-pub const TOKEN_LATENCY_MS: u64 = 400;
+/// Re-exported latency constant for `april-asr` token timestamps.
+pub const TOKEN_LATENCY_MS: u64 = APRIL_TOKEN_LATENCY_MS;
 
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
@@ -81,11 +75,11 @@ static API_INIT: Once = Once::new();
 
 struct Userdata {
     tx: UnboundedSender<AsrEvent>,
-    /// 直前の供給を april が捨てたか。`aas_feed_pcm16` の中から同期で立つ。
+    /// Set synchronously inside `aas_feed_pcm16` when april drops the fed audio chunk.
     dropped: std::sync::atomic::AtomicBool,
 }
 
-/// april-asr のバックグラウンドスレッドから呼ばれる。
+/// Invoked from the `april-asr` background worker thread.
 extern "C" fn on_result(
     userdata: *mut c_void,
     result: c_int,
@@ -95,7 +89,7 @@ extern "C" fn on_result(
     if userdata.is_null() {
         return;
     }
-    // Userdata は AprilRecognizer が session より長く生存させる。
+    // `AprilRecognizer` keeps `Userdata` alive longer than `session`.
     let ud = unsafe { &*(userdata as *const Userdata) };
 
     let event = match result {
@@ -122,13 +116,13 @@ extern "C" fn on_result(
         _ => return,
     };
 
-    // 受け手が落ちていても ASR 側は止めない。
+    // Do not block the ASR callback thread if the receiver has been dropped.
     let _ = ud.tx.send(event);
 }
 
 /// # Safety
-/// `tokens` は `count` 要素の有効な配列か、count が 0 のとき null。
-/// 各 token の文字列ポインタは呼び出し中のみ有効なのでここでコピーする。
+/// `tokens` must point to `count` valid `AprilToken` elements, or may be null when `count == 0`.
+/// Token string pointers are only valid for the duration of the callback and are copied here.
 unsafe fn collect_tokens(count: usize, tokens: *const AprilToken) -> Vec<AsrToken> {
     if count == 0 || tokens.is_null() {
         return Vec::new();
@@ -159,16 +153,16 @@ unsafe fn collect_tokens(count: usize, tokens: *const AprilToken) -> Vec<AsrToke
 pub struct AprilRecognizer {
     model: *mut c_void,
     session: *mut c_void,
-    /// session より長生きさせる必要がある。Drop で解放する。
+    /// Must outlive `session`; freed in `Drop` after `aas_free`.
     userdata: *mut Userdata,
     sample_rate: u32,
 }
 
-// 生ポインタを含むが、所有権は 1 スレッドに閉じて扱う。
+// Raw pointers are owned exclusively and driven from a single worker thread.
 unsafe impl Send for AprilRecognizer {}
 
 impl AprilRecognizer {
-    /// `APRIL_MODEL_PATH` のモデルを読み込む。
+    /// Load the model specified by `APRIL_MODEL_PATH`.
     pub fn from_env(tx: UnboundedSender<AsrEvent>) -> Result<Self> {
         let path = std::env::var("APRIL_MODEL_PATH")
             .context("APRIL_MODEL_PATH が未設定 (nix develop の外で実行していないか)")?;
@@ -238,15 +232,14 @@ impl Recognizer for AprilRecognizer {
         if pcm.is_empty() {
             return Ok(Fed::Accepted);
         }
-        // Userdata は session より長く生存する。
+        // `userdata` outlives `session`.
         let ud = unsafe { &*self.userdata };
         ud.dropped
             .store(false, std::sync::atomic::Ordering::Relaxed);
         unsafe {
             aas_feed_pcm16(self.session, pcm.as_ptr() as *mut i16, pcm.len());
         }
-        // バッファが溢れると april はこの呼び出しの中で CANT_KEEP_UP を返し、
-        // 音声を丸ごと捨てる。
+        // On internal buffer overflow, april synchronously emits CANT_KEEP_UP and drops the chunk.
         if ud.dropped.load(std::sync::atomic::Ordering::Relaxed) {
             Ok(Fed::Dropped)
         } else {
@@ -263,7 +256,7 @@ impl Recognizer for AprilRecognizer {
 impl Drop for AprilRecognizer {
     fn drop(&mut self) {
         unsafe {
-            // session -> model -> userdata の順で解放する。
+            // Release in reverse dependency order: session -> model -> userdata.
             aas_free(self.session);
             aam_free(self.model);
             drop(Box::from_raw(self.userdata));
