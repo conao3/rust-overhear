@@ -100,7 +100,15 @@ export function VocabList({
               </div>
               <Button
                 className="shrink-0 rounded bg-white/10 px-2 py-1 text-xs outline-none data-[focus-visible]:ring-2 data-[focus-visible]:ring-accent data-[hovered]:bg-white/20"
-                onPress={() => onRemove(item.id)}
+                onPress={() => {
+                  setSelected((prev) => {
+                    if (prev === "all" || !prev.has(item.id)) return prev;
+                    const next = new Set(prev);
+                    next.delete(item.id);
+                    return next;
+                  });
+                  onRemove(item.id);
+                }}
               >
                 削除
               </Button>

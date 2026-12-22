@@ -16,14 +16,17 @@ declare global {
   }
 }
 
+const env =
+  typeof import.meta !== "undefined" && import.meta.env ? import.meta.env : {};
+
 const fallback: OverhearEndpoint = {
-  graphql:
-    import.meta.env.VITE_OVERHEAR_GRAPHQL ?? "http://127.0.0.1:4747/graphql",
-  websocket: import.meta.env.VITE_OVERHEAR_WS ?? "ws://127.0.0.1:4747/graphql",
-  token: import.meta.env.VITE_OVERHEAR_TOKEN ?? null,
+  graphql: env.VITE_OVERHEAR_GRAPHQL ?? "http://127.0.0.1:4747/graphql",
+  websocket: env.VITE_OVERHEAR_WS ?? "ws://127.0.0.1:4747/graphql",
+  token: env.VITE_OVERHEAR_TOKEN ?? null,
 };
 
-export const endpoint: OverhearEndpoint = window.__OVERHEAR__ ?? fallback;
+export const endpoint: OverhearEndpoint =
+  (typeof window !== "undefined" ? window.__OVERHEAR__ : undefined) ?? fallback;
 
 /** GraphQL には音声バイナリを載せないため、実体はこちらから取る。 */
 export function audioUrl(path: string): string {

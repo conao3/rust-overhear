@@ -166,9 +166,16 @@ export function App() {
     [play],
   );
 
+  const retranslatingRef = useRef(new Set<string>());
   const onRetranslate = useCallback(
     (segment: Segment) => {
-      void retranslate({ variables: { segmentId: segment.id, engineId } });
+      if (retranslatingRef.current.has(segment.id)) return;
+      retranslatingRef.current.add(segment.id);
+      void retranslate({
+        variables: { segmentId: segment.id, engineId },
+      }).finally(() => {
+        retranslatingRef.current.delete(segment.id);
+      });
     },
     [retranslate, engineId],
   );

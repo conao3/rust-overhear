@@ -1,9 +1,8 @@
 /**
- * 台詞の翻訳の依頼。
+ * Translation request state for subtitle segments.
  *
- * 翻訳は自動では掛からない (台詞が途切れたときの最新行を除く)。
- * 依頼した segment を覚えておき、訳が届くまで「翻訳中」と出す。
- * 訳そのものは segmentUpdates で届き、正規化キャッシュが反映する。
+ * Tracks pending manual translation requests in a bounded set (max 200 ids)
+ * so long-running sessions do not leak memory.
  */
 import { useMutation } from "@apollo/client/react";
 import { useCallback, useState } from "react";
@@ -11,14 +10,35 @@ import { useCallback, useState } from "react";
 import { REQUEST_TRANSLATION } from "./queries";
 import type { Segment } from "./types";
 
+const MAX_REQUESTED_IDS = 200;
+
 export function useTranslationRequests() {
   const [requested, setRequested] = useState<ReadonlySet<string>>(new Set());
   const [requestTranslation] = useMutation(REQUEST_TRANSLATION);
 
   const request = useCallback(
     (segment: Segment) => {
-      setRequested((prev) => new Set(prev).add(segment.id));
-      void requestTranslation({ variables: { segmentId: segment.id } });
+      setRequested((prev) => {
+        const next = new Set(prev);
+        next.delete(segment.id);
+        next.add(segment.id);
+        while (next.size > MAX_REQUESTED_IDS) {
+          const oldest = next.values().next().value;
+          if (oldest === undefined) break;
+          next.delete(oldest);
+        }
+        return next;
+      });
+      void requestTranslation({ variables: { segmentId: segment.id } }).catch(
+        () => {
+          setRequested((prev) => {
+            if (!prev.has(segment.id)) return prev;
+            const next = new Set(prev);
+            next.delete(segment.id);
+            return next;
+          });
+        },
+      );
     },
     [requestTranslation],
   );

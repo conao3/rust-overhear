@@ -13,7 +13,7 @@ export function isAllCaps(text: string): boolean {
   return /[A-Z]/.test(text) && !/[a-z]/.test(text);
 }
 
-const SENTENCE_END = /[.!?]["')\]]*$/;
+const SENTENCE_END = /[.!?]["')\u201d\u2019\]]*$/;
 
 /** 最初の英字を大文字にする。 */
 function capitalize(word: string): string {
