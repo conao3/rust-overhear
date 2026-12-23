@@ -16,12 +16,12 @@ nix run github:conao3/rust-overhear
 
 ## Before / After
 
-| Workflow | Before | After |
-| --- | --- | --- |
-| Live subtitles | App-specific or missing captions | Always-on-top overlay for any PipeWire system audio |
-| Word lookup | Pause, copy, switch to a dictionary | Click any word for WordNet, EJDict, and IPA |
-| Review and Anki | Manual screenshots and typing | One-click save with sentence, gloss, and WAV audio clip |
-| Privacy | Cloud ASR and translation by default | Local `april-asr`, `whisper.cpp`, and `Ollama` by default |
+| Workflow        | Before                               | After                                                     |
+| --------------- | ------------------------------------ | --------------------------------------------------------- |
+| Live subtitles  | App-specific or missing captions     | Always-on-top overlay for any PipeWire system audio       |
+| Word lookup     | Pause, copy, switch to a dictionary  | Click any word for WordNet, EJDict, and IPA               |
+| Review and Anki | Manual screenshots and typing        | One-click save with sentence, gloss, and WAV audio clip   |
+| Privacy         | Cloud ASR and translation by default | Local `april-asr`, `whisper.cpp`, and `Ollama` by default |
 
 ## Table of Contents
 

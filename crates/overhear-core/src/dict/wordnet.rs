@@ -1,10 +1,8 @@
-//! WordNet 3.0 の dict ファイルを直接読む英英辞書。
+//! English-English dictionary reading WordNet 3.0 `dict/` files directly.
 //!
-//! nixpkgs の `wordnet` パッケージに `dict/` が入っているため、追加の
-//! ダウンロードは要らない。flake の devShell が `WORDNET_DICT_DIR` で指す。
-//!
-//! index は起動時にメモリへ載せ (約 15 万見出し)、語義は data ファイルの
-//! 該当オフセットを seek して読む。
+//! Uses the `dict/` directory from `WORDNET_DICT_DIR` (provided by `nixpkgs.wordnet`
+//! in Nix builds and devShells). Loads headword indices (~150k lemmas) into memory
+//! at startup and seeks into `data.<pos>` files on demand for synset definitions.
 
 use std::collections::HashMap;
 use std::fs::File;
@@ -24,7 +22,7 @@ fn pos_suffix(pos: Pos) -> &'static str {
     }
 }
 
-/// WordNet の morphy が使う detachment rules。(接尾辞, 置換後)。
+/// Suffix detachment `(suffix, replacement)` rules used by WordNet `morphy`.
 fn detachment_rules(pos: Pos) -> &'static [(&'static str, &'static str)] {
     match pos {
         Pos::Noun => &[
@@ -53,9 +51,9 @@ fn detachment_rules(pos: Pos) -> &'static [(&'static str, &'static str)] {
 }
 
 struct PosData {
-    /// 見出し語 -> synset のオフセット列。
+    /// Headword lemma -> byte offsets of matching synsets in `data.<pos>`.
     index: HashMap<String, Vec<u64>>,
-    /// 活用形 -> 原形。
+    /// Irregular inflected form -> base lemma list from `<pos>.exc`.
     exceptions: HashMap<String, Vec<String>>,
     data_path: PathBuf,
 }
@@ -102,7 +100,7 @@ impl WordNet {
         Ok(Self { by_pos })
     }
 
-    /// 活用を解いて、index に存在する見出し語の候補を返す。
+    /// Resolve inflections via `morphy` and return matching lemmas present in the index.
     fn morphy(&self, word: &str, pos: Pos) -> Vec<String> {
         let Some(data) = self.by_pos.get(&pos) else {
             return Vec::new();
@@ -110,7 +108,7 @@ impl WordNet {
         let word = word.to_lowercase();
         let mut out: Vec<String> = Vec::new();
 
-        // 例外リストが最優先。
+        // Exception tables take precedence over suffix detachment rules.
         if let Some(bases) = data.exceptions.get(&word) {
             for base in bases {
                 if data.index.contains_key(base) && !out.contains(base) {
@@ -203,15 +201,15 @@ impl Dictionary for WordNet {
     }
 }
 
-/// `index.<pos>` を読む。
+/// Parse a WordNet `index.<pos>` file.
 ///
-/// 形式: `lemma pos synset_cnt p_cnt [ptr_symbol...] sense_cnt tagsense_cnt offset...`
+/// Format: `lemma pos synset_cnt p_cnt [ptr_symbol...] sense_cnt tagsense_cnt offset...`
 fn load_index(path: &Path) -> Result<HashMap<String, Vec<u64>>> {
     let file = File::open(path)?;
     let mut map = HashMap::new();
     for line in BufReader::new(file).lines() {
         let line = line?;
-        // 冒頭のライセンス行は空白 2 つで始まる。
+        // Leading license header lines begin with two spaces.
         if line.starts_with("  ") || line.trim().is_empty() {
             continue;
         }
@@ -226,7 +224,7 @@ fn load_index(path: &Path) -> Result<HashMap<String, Vec<u64>>> {
         let Ok(p_cnt) = fields[3].parse::<usize>() else {
             continue;
         };
-        // ptr_symbol を読み飛ばし、sense_cnt / tagsense_cnt の次からがオフセット。
+        // Skip `p_cnt` pointer symbols plus `sense_cnt` and `tagsense_cnt` to reach byte offsets.
         let offsets_at = 4 + p_cnt + 2;
         if fields.len() < offsets_at + synset_cnt {
             continue;
@@ -240,7 +238,7 @@ fn load_index(path: &Path) -> Result<HashMap<String, Vec<u64>>> {
     Ok(map)
 }
 
-/// `<pos>.exc` を読む。形式: `inflected base [base...]`
+/// Parse a WordNet `<pos>.exc` exception file (`inflected base [base...]`).
 fn load_exceptions(path: &Path) -> Result<HashMap<String, Vec<String>>> {
     let file = File::open(path)?;
     let mut map: HashMap<String, Vec<String>> = HashMap::new();
@@ -258,9 +256,9 @@ fn load_exceptions(path: &Path) -> Result<HashMap<String, Vec<String>>> {
     Ok(map)
 }
 
-/// `data.<pos>` の 1 synset を読む。
+/// Read a single synset record at `offset` from `data.<pos>`.
 ///
-/// 形式: `offset lex_filenum ss_type w_cnt(hex) word lex_id ... | gloss`
+/// Format: `offset lex_filenum ss_type w_cnt(hex) word lex_id ... | gloss`
 fn split_gloss(gloss: &str) -> Vec<&str> {
     let mut parts = Vec::new();
     let mut in_quotes = false;
@@ -301,7 +299,7 @@ fn read_synset(reader: &mut BufReader<File>, offset: u64, self_lemma: &str) -> O
         if at >= fields.len() {
             break;
         }
-        // WordNet は語中の空白を _ で表し、形容詞は末尾に (a) 等の marker を付ける。
+        // WordNet encodes spaces as `_` and appends syntactic markers like `(a)` to adjectives.
         let word = fields[at]
             .replace('_', " ")
             .split('(')
@@ -313,7 +311,7 @@ fn read_synset(reader: &mut BufReader<File>, offset: u64, self_lemma: &str) -> O
         }
     }
 
-    // gloss は `定義; 定義; "例文"; "例文"` の形。
+    // Gloss format: `definition; definition; "example"; "example"`.
     let mut definition = Vec::new();
     let mut examples = Vec::new();
     for part in split_gloss(gloss) {
@@ -361,11 +359,7 @@ mod tests {
             "00000000 00 n 02 dog 0 hound 0 000 | domesticated canine; \"one; two\"; {long_pad}\n"
         );
         std::fs::write(dir.path().join("data.noun"), &data_line).unwrap();
-        std::fs::write(
-            dir.path().join("index.noun"),
-            "dog n 1 0 1 1 00000000\n",
-        )
-        .unwrap();
+        std::fs::write(dir.path().join("index.noun"), "dog n 1 0 1 1 00000000\n").unwrap();
         for suffix in ["verb", "adj", "adv"] {
             std::fs::write(dir.path().join(format!("index.{suffix}")), "").unwrap();
             std::fs::write(dir.path().join(format!("data.{suffix}")), "").unwrap();
@@ -396,7 +390,7 @@ mod tests {
     #[test]
     fn resolves_inflections() {
         let Some(wn) = wordnet() else { return };
-        // 複数形/過去形/例外リストのいずれも原形に解ける
+        // Resolves regular plurals, past tense verbs, and irregular exception entries.
         assert_eq!(wn.lookup("dogs")[0].lemma, "dog");
         assert!(wn.lookup("running").iter().any(|e| e.lemma == "run"));
         assert!(wn.lookup("children").iter().any(|e| e.lemma == "child"));
@@ -405,7 +399,7 @@ mod tests {
     #[test]
     fn strips_punctuation_and_possessive() {
         let Some(wn) = wordnet() else { return };
-        // 字幕のトークンは "WELL," のように句読点がくっついてくる
+        // Subtitle tokens carry attached punctuation such as `"WELL,"`.
         assert!(wn.lookup("DOG,").iter().any(|e| e.lemma == "dog"));
         assert!(wn.lookup("dog's").iter().any(|e| e.lemma == "dog"));
     }

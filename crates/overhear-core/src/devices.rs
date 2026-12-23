@@ -1,6 +1,6 @@
-//! PipeWire のノード一覧。どこの音を拾うかを選ばせるために使う。
+//! PipeWire audio node discovery for capture device selection.
 //!
-//! `pw-dump` の JSON を読む。`wpctl` の整形出力より解析が安定する。
+//! Parses structured JSON from `pw-dump` rather than human-formatted `wpctl` text.
 
 use std::process::Command;
 
@@ -9,15 +9,15 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum DeviceKind {
-    /// 再生側。monitor を掴めばシステム音声になる。
+    /// Output playback node whose monitor stream carries system audio.
     Sink,
-    /// 録音側。マイクなど。
+    /// Input capture node such as a microphone.
     Source,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AudioDevice {
-    /// pw-record の --target に渡す値 (ノード名)。
+    /// PipeWire node name passed to `pw-record --target`.
     pub id: String,
     pub name: String,
     pub description: String,
@@ -37,7 +37,7 @@ struct PwInfo {
     props: Option<serde_json::Value>,
 }
 
-/// 既定シンク / 既定ソースの名前を取る。
+/// Extract default sink and default source node names from `pw-dump` metadata.
 fn defaults() -> (Option<String>, Option<String>) {
     let Ok(output) = Command::new("pw-metadata")
         .arg("-n")
@@ -50,7 +50,7 @@ fn defaults() -> (Option<String>, Option<String>) {
     let mut sink = None;
     let mut source = None;
     for line in text.lines() {
-        // 例: ... key:'default.audio.sink' value:'{"name":"alsa_output..."}' ...
+        // Example entry: key='default.audio.sink', value='{"name":"alsa_output..."}'.
         let Some((key, rest)) = line.split_once("key:'") else {
             continue;
         };
@@ -77,7 +77,7 @@ fn defaults() -> (Option<String>, Option<String>) {
     (sink, source)
 }
 
-/// 音声の入出力ノードを列挙する。
+/// Enumerate available PipeWire audio sink and source nodes.
 pub fn list() -> Result<Vec<AudioDevice>> {
     let output = Command::new("pw-dump")
         .output()
@@ -128,7 +128,7 @@ pub fn list() -> Result<Vec<AudioDevice>> {
         });
     }
 
-    // 再生側を先に、既定を各グループの先頭に。
+    // Sort sinks ahead of sources, placing the default device first within each group.
     devices.sort_by_key(|d| {
         (
             matches!(d.kind, DeviceKind::Source),

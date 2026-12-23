@@ -1,4 +1,4 @@
-//! パイプラインを流れるドメイン型。GraphQL 層はこれを射影する。
+//! Core domain types flowing through the subtitle pipeline and projected by GraphQL.
 
 use serde::{Deserialize, Serialize};
 
@@ -6,7 +6,7 @@ pub type SegmentId = u64;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SegmentStatus {
-    /// ASR の途中経過。同じ id で後から差し替わる。
+    /// Interim recognition hypothesis; later replaced in-place under the same segment ID.
     Interim,
     /// Recognition has finalized. Optional refinement can still replace the text.
     Final,
@@ -15,8 +15,7 @@ pub enum SegmentStatus {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Token {
     pub index: usize,
-    /// 表層形。april-asr のトークンは先頭の空白で語境界を表すため、
-    /// ここでは trim した見た目の語を入れる。
+    /// Trimmed display word (`april-asr` encodes word boundaries via leading spaces).
     pub surface: String,
     pub start_ms: u64,
     pub word_boundary: bool,
@@ -28,7 +27,7 @@ pub struct Translation {
     pub engine_id: String,
     pub text: String,
     pub target_lang: String,
-    /// 指定エンジンが失敗して代替した場合、元のエンジン id。
+    /// Original engine ID when automatic fallback handled a failed primary translator.
     pub fallback_from: Option<String>,
 }
 
@@ -42,7 +41,7 @@ pub struct Segment {
     pub tokens: Vec<Token>,
     /// At most one translation per engine, ordered by last successful update.
     pub translations: Vec<Translation>,
-    /// 直近の翻訳が失敗した理由。訳が付けば消える。
+    /// Error message from the most recent failed translation attempt; cleared once translated.
     pub translation_error: Option<String>,
     pub asr_engine: String,
 }

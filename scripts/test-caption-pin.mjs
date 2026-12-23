@@ -28,12 +28,22 @@ test("selectStudioView pins caption snapshot and prevents duplicate row in histo
   const s10 = seg("10", "PINNED LINE");
   const s11 = seg("11", "NEW INCOMING LINE", {
     status: "INTERIM",
-    translations: [{ engineId: "ollama", text: "新しい訳", targetLang: "ja", fallbackFrom: null }],
+    translations: [
+      {
+        engineId: "ollama",
+        text: "新しい訳",
+        targetLang: "ja",
+        fallbackFrom: null,
+      },
+    ],
   });
 
   const unpinned = selectStudioView([s9, s10], null, null);
   assert.equal(unpinned.caption?.id, "10");
-  assert.deepEqual(unpinned.history.map((s) => s.id), ["9"]);
+  assert.deepEqual(
+    unpinned.history.map((s) => s.id),
+    ["9"],
+  );
 
   // While s10 is pinned and s11 arrives, CaptionBar stays on s10 (time, status, text, translation)
   // and s10 is not duplicated into SegmentHistory.
@@ -42,19 +52,32 @@ test("selectStudioView pins caption snapshot and prevents duplicate row in histo
   assert.equal(pinnedView.caption?.sourceText, "PINNED LINE");
   assert.equal(pinnedView.caption?.status, "FINAL");
   assert.deepEqual(pinnedView.caption?.translations, []);
-  assert.deepEqual(pinnedView.history.map((s) => s.id), ["9"]);
+  assert.deepEqual(
+    pinnedView.history.map((s) => s.id),
+    ["9"],
+  );
 
   // Once unpinned, CaptionBar advances to s11 and s10 moves cleanly to the top of history.
   const afterClose = selectStudioView([s9, s10, s11], null, null);
   assert.equal(afterClose.caption?.id, "11");
-  assert.deepEqual(afterClose.history.map((s) => s.id), ["10", "9"]);
+  assert.deepEqual(
+    afterClose.history.map((s) => s.id),
+    ["10", "9"],
+  );
 });
 
 test("syncPinnedSegment accepts translations for identical text but ignores Whisper token replacement", () => {
   const original = seg("10", "HELLO WORLD", { status: "INTERIM" });
   const translatedSameText = seg("10", "HELLO WORLD", {
     status: "FINAL",
-    translations: [{ engineId: "ollama", text: "こんにちは世界", targetLang: "ja", fallbackFrom: null }],
+    translations: [
+      {
+        engineId: "ollama",
+        text: "こんにちは世界",
+        targetLang: "ja",
+        fallbackFrom: null,
+      },
+    ],
   });
   const synced = syncPinnedSegment(original, [translatedSameText]);
   assert.equal(synced.sourceText, "HELLO WORLD");
@@ -75,7 +98,10 @@ test("selectStudioView keeps an open history row mounted even after eviction bey
   const live = [seg("51", "ROW 51"), seg("52", "ROW 52"), seg("53", "ROW 53")];
   const view = selectStudioView(live, null, evicted);
   assert.equal(view.caption?.id, "53");
-  assert.deepEqual(view.history.map((s) => s.id), ["52", "51", "1"]);
+  assert.deepEqual(
+    view.history.map((s) => s.id),
+    ["52", "51", "1"],
+  );
 });
 
 test("selectCaptionWindowView freezes both lines and translation while popover is open", () => {
@@ -86,7 +112,14 @@ test("selectCaptionWindowView freezes both lines and translation while popover i
   assert.equal(initial.current?.id, "10");
 
   const s11 = seg("11", "THIRD SENTENCE", {
-    translations: [{ engineId: "ollama", text: "三番目", targetLang: "ja", fallbackFrom: null }],
+    translations: [
+      {
+        engineId: "ollama",
+        text: "三番目",
+        targetLang: "ja",
+        fallbackFrom: null,
+      },
+    ],
   });
   const whilePinned = selectCaptionWindowView([s10, s11], initial);
   assert.equal(whilePinned.previous?.id, "9");
@@ -95,7 +128,14 @@ test("selectCaptionWindowView freezes both lines and translation while popover i
 
   // Translation arriving for pinned s10 updates s10 without shifting lines to s11.
   const s10Translated = seg("10", "SECOND SENTENCE", {
-    translations: [{ engineId: "ollama", text: "二番目", targetLang: "ja", fallbackFrom: null }],
+    translations: [
+      {
+        engineId: "ollama",
+        text: "二番目",
+        targetLang: "ja",
+        fallbackFrom: null,
+      },
+    ],
   });
   const updatedPin = selectCaptionWindowView([s10Translated, s11], initial);
   assert.equal(updatedPin.previous?.id, "9");

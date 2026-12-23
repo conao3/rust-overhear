@@ -1,21 +1,20 @@
 /**
- * april の大文字だけの出力を、読みやすい大文字/小文字に整える (表示だけ)。
+ * Display-only sentence casing normalizer for all-caps `april-asr` output.
  *
- * april の英語モデルは全部大文字で返す。whisper で差し替わる前の行と、
- * whisper に掛けない短い行/古い行がこれに当たる。小文字にして、文頭と
- * 一人称の I だけを大文字にする (Live Captions の token_capitalizer と同じ規則)。
- * 固有名詞は小文字のままになる。辞書引きは元の語で行う。
+ * The English `april-asr` model emits uppercase text. For lines not yet replaced by
+ * `whisper.cpp`, lowercase words and capitalize sentence starts plus standalone `I`
+ * (matching Live Captions `token_capitalizer`). Dictionary lookups still use raw tokens.
  */
 import type { Segment } from "./types";
 
-/** 英字を含み、小文字が 1 つも無い。 */
+/** Return true when `text` contains ASCII letters and zero lowercase letters. */
 export function isAllCaps(text: string): boolean {
   return /[A-Z]/.test(text) && !/[a-z]/.test(text);
 }
 
 const SENTENCE_END = /[.!?]["')\u201d\u2019\]]*$/;
 
-/** 最初の英字を大文字にする。 */
+/** Capitalize the first ASCII letter in `word`. */
 function capitalize(word: string): string {
   const i = word.search(/[A-Za-z]/);
   return i < 0
@@ -23,7 +22,7 @@ function capitalize(word: string): string {
     : word.slice(0, i) + word[i].toUpperCase() + word.slice(i + 1);
 }
 
-/** 語の並びを整える。`sentenceEnd` は語が文末か。 */
+/** Normalize casing across `words`; `sentenceEnd` marks sentence-ending tokens. */
 export function caseWords(
   words: { surface: string; sentenceEnd: boolean }[],
 ): string[] {
@@ -38,7 +37,7 @@ export function caseWords(
   });
 }
 
-/** 行の語ごとの表示。大文字だけの行でなければ手を加えない。 */
+/** Format per-token display words for `segment`, leaving mixed-case text untouched. */
 export function displayWords(segment: Segment): string[] {
   if (!isAllCaps(segment.sourceText)) {
     return segment.tokens.map((t) => t.surface);
@@ -46,7 +45,7 @@ export function displayWords(segment: Segment): string[] {
   return caseWords(segment.tokens);
 }
 
-/** 行の表示。トークンが無い行は本文を語に分けて整える。 */
+/** Format full display text for `segment`, falling back to whitespace-split `sourceText`. */
 export function displayText(segment: Segment): string {
   if (!isAllCaps(segment.sourceText)) return segment.sourceText;
   const words =

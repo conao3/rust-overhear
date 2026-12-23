@@ -1,7 +1,8 @@
-//! AnkiConnect 経由のカード書き出し。
+//! Flashcard export via AnkiConnect.
 //!
-//! 「文 + その区間の音声 + 単語 + 語義 + 訳」を 1 枚のノートにする。
-//! 音声はローカルパスで渡すので、AnkiConnect が media に取り込む。
+//! Bundles each saved vocabulary item (sentence, audio clip, word, gloss, and
+//! translation) into a single Anki note, passing the local WAV path so AnkiConnect
+//! imports the clip into Anki media storage.
 
 use std::time::Duration;
 
@@ -21,7 +22,7 @@ pub struct AnkiNote {
     pub model: String,
     pub front: String,
     pub back: String,
-    /// 添付する音声の絶対パス。
+    /// Absolute local path to the attached WAV audio clip.
     pub audio_path: Option<String>,
     pub tags: Vec<String>,
 }
@@ -79,7 +80,7 @@ impl AnkiConnect {
         Ok(parsed.result.unwrap_or(Value::Null))
     }
 
-    /// 接続できるか。UI に理由を出すために使う。
+    /// Probe AnkiConnect reachability and return its protocol version.
     pub async fn version(&self) -> Result<u32> {
         let v = self.call("version", json!({})).await?;
         v.as_u64()
@@ -87,7 +88,7 @@ impl AnkiConnect {
             .ok_or_else(|| anyhow!("version の応答が数値でない"))
     }
 
-    /// 無ければ作る。既にあっても成功する。
+    /// Create the target deck if missing; succeeds idempotently when it already exists.
     pub async fn ensure_deck(&self, deck: &str) -> Result<()> {
         self.call("createDeck", json!({ "deck": deck })).await?;
         Ok(())
@@ -156,8 +157,8 @@ mod tests {
     use std::io::{BufRead, BufReader, Read, Write};
     use std::net::TcpListener;
 
-    /// AnkiConnect の代わりに 1 リクエストだけ受ける最小の HTTP サーバ。
-    /// 受け取った JSON を返し、固定のレスポンスを返す。
+    /// Minimal single-request HTTP server standing in for AnkiConnect during tests.
+    /// Captures the incoming JSON body and replies with a canned payload.
     fn mock_anki(response: &'static str) -> (String, std::thread::JoinHandle<Value>) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
@@ -219,7 +220,7 @@ mod tests {
         let n = &sent["params"]["note"];
         assert_eq!(n["deckName"], "overhear");
         assert_eq!(n["fields"]["Front"], "overhear");
-        // 音声は Back に添付される
+        // Audio tag is attached to the Back field.
         assert_eq!(n["audio"][0]["path"], "/tmp/clip.wav");
         assert_eq!(n["audio"][0]["fields"][0], "Back");
     }
@@ -243,7 +244,7 @@ mod tests {
 
     #[tokio::test]
     async fn reports_connection_failure_with_hint() {
-        // 誰も listen していないポート
+        // Closed port with no listener.
         let anki = AnkiConnect::new("http://127.0.0.1:1");
         let err = anki.version().await.unwrap_err().to_string();
         assert!(err.contains("Anki に接続できない"), "{err}");

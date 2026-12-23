@@ -1,12 +1,11 @@
-//! 直近 N 秒の PCM を保持するリングバッファ。
+//! Fixed-capacity PCM16 ring buffer retaining the most recent N seconds of audio.
 //!
-//! 「字幕行をクリックして聞き直す」「Anki へ音声つきで書き出す」の両方が
-//! ここに乗る。絶対サンプル数で位置を管理し、ASR が返す time_ms と同じ
-//! 時間軸を共有する。
+//! Backs both subtitle replay and Anki audio export, indexing samples on an absolute
+//! monotonic counter aligned with `ClockMap`-adjusted ASR timestamps.
 
 pub struct RingBuffer {
     buf: Vec<i16>,
-    /// これまでに push された総サンプル数。巻き戻らない。
+    /// Monotonic count of all samples ever pushed into this buffer.
     total: u64,
     sample_rate: u32,
 }
@@ -54,16 +53,15 @@ impl RingBuffer {
         if cap == 0 {
             return;
         }
-        // 1 回の push が容量を超える場合、保持するのは末尾だけだが、
-        // total (絶対時間軸) は捨てた分も進める。ここを取り違えると
-        // ASR が返す time_ms とリングバッファの位置がずれる。
+        // Even if a single chunk exceeds capacity and only the tail fits, advance `total`
+        // by the full input length so absolute timestamps stay aligned with ASR `time_ms`.
         let kept = if data.len() > cap {
             &data[data.len() - cap..]
         } else {
             data
         };
 
-        // kept の先頭が置かれる絶対位置。
+        // Absolute sample offset where `kept[0]` will reside.
         let start_abs = start + (data.len() - kept.len()) as u64;
         let begin = (start_abs % cap as u64) as usize;
         let first = (cap - begin).min(kept.len());
@@ -74,7 +72,7 @@ impl RingBuffer {
         }
     }
 
-    /// 指定区間をコピーして返す。既にリングから溢れていれば None。
+    /// Copy samples in `[start_ms, end_ms)`, or return `None` if already evicted from the ring.
     pub fn slice_ms(&self, start_ms: u64, end_ms: u64) -> Option<Vec<i16>> {
         if end_ms <= start_ms || self.buf.is_empty() {
             return None;
@@ -91,12 +89,12 @@ impl RingBuffer {
         let cap = self.buf.len() as u64;
         let oldest = self.total.saturating_sub(cap);
         if start < oldest {
-            return None; // 溢れて消えている
+            return None; // Evicted from the ring buffer.
         }
 
         let len = (end - start) as usize;
         let mut out = Vec::with_capacity(len);
-        // 絶対位置 -> buf 上の index
+        // Convert absolute sample offset to circular buffer index.
         let begin = (start % cap) as usize;
         let first = (self.buf.len() - begin).min(len);
         out.extend_from_slice(&self.buf[begin..begin + first]);
@@ -107,7 +105,7 @@ impl RingBuffer {
     }
 }
 
-/// PCM16 mono を WAV バイト列にする。`/audio/{id}.wav` がこれを返す。
+/// Encode mono PCM16 samples as a RIFF WAV byte vector served by `/audio/{id}.wav`.
 pub fn encode_wav(samples: &[i16], sample_rate: u32) -> Vec<u8> {
     let byte_len = samples
         .len()
@@ -143,7 +141,7 @@ mod tests {
 
     #[test]
     fn slice_returns_pushed_range() {
-        let mut ring = RingBuffer::new(1000, 2); // 2000 サンプル
+        let mut ring = RingBuffer::new(1000, 2); // 2,000 samples
         let data: Vec<i16> = (0..1500).map(|i| i as i16).collect();
         ring.push(&data);
         assert_eq!(ring.total_ms(), 1500);
@@ -155,10 +153,10 @@ mod tests {
 
     #[test]
     fn slice_returns_none_when_evicted() {
-        let mut ring = RingBuffer::new(1000, 1); // 1000 サンプル
+        let mut ring = RingBuffer::new(1000, 1); // 1,000 samples
         let data: Vec<i16> = (0..2500).map(|i| i as i16).collect();
         ring.push(&data);
-        // 0..1500 は既に溢れている
+        // Range 0..1500 has already been evicted.
         assert!(ring.slice_ms(0, 500).is_none());
         let got = ring.slice_ms(2000, 2500).unwrap();
         assert_eq!(got.len(), 500);

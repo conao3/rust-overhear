@@ -1,6 +1,6 @@
-//! DeepL API によるストラテジー。品質を優先して名指しで選ぶとき用。
+//! Cloud translation strategy backed by the DeepL API.
 //!
-//! API キーは Secret Service に置く ([`crate::secrets`])。
+//! Reads its API key from Secret Service ([`crate::secrets`]).
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -40,7 +40,7 @@ impl DeeplTranslator {
         Self { keys, client }
     }
 
-    /// Free プランのキーは `:fx` で終わる。
+    /// DeepL Free API keys end with `:fx` and use `api-free.deepl.com`.
     fn endpoint(key: &str) -> &'static str {
         if key.ends_with(":fx") {
             "https://api-free.deepl.com/v2/translate"

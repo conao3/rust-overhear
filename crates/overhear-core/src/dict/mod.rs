@@ -1,7 +1,8 @@
-//! 辞書のストラテジー。
+//! Dictionary lookup strategy and registry.
 //!
-//! 翻訳\u{30fb}ASR と同じく 1 本のトレイトの背後に隠す。英英 (WordNet) の他に
-//! 英和や Yomitan 形式を足すときも、実装とレジストリ登録だけで済ませる。
+//! Hides English-Japanese (`ejdict-hand`, Japanese WordNet) and English-English
+//! (WordNet) dictionaries behind a uniform [`Dictionary`] trait so additional
+//! formats can be plugged in via registry registration alone.
 
 use std::sync::Arc;
 
@@ -39,16 +40,16 @@ impl Pos {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DictSense {
     pub definition: String,
-    /// 同じ synset に属する語。
+    /// Synonyms belonging to the same synset.
     pub synonyms: Vec<String>,
     pub examples: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DictEntry {
-    /// 見出し語 (活用を解いた形)。
+    /// Resolved dictionary headword (lemma).
     pub lemma: String,
-    /// 品詞。辞書によっては持たない (英和など)。
+    /// Optional part of speech (`None` for dictionaries without POS tags).
     pub pos: Option<Pos>,
     #[serde(default)]
     pub ipa_us: Option<String>,
@@ -59,7 +60,7 @@ pub struct DictEntry {
 pub trait Dictionary: Send + Sync {
     fn id(&self) -> &'static str;
     fn display_name(&self) -> &str;
-    /// 表層形を受け取り、活用を解いて引く。見つからなければ空。
+    /// Look up `surface`, resolving inflections when supported.
     fn lookup(&self, surface: &str) -> Vec<DictEntry>;
 }
 
@@ -78,10 +79,10 @@ impl DictionaryRegistry {
         }
     }
 
-    /// 環境から引けるものだけを登録する。辞書が無くても字幕は動く。
+    /// Register every dictionary available in the environment; subtitles still run if none load.
     pub fn from_env() -> Self {
         let mut dictionaries: Vec<Arc<dyn Dictionary>> = Vec::new();
-        // 英和を先に置く。意味を掴むのが先で、英英は掘り下げ用。
+        // Order English-Japanese first for quick comprehension, followed by WordNet for nuance.
         match ejdict::EjDict::from_env() {
             Ok(dict) => dictionaries.push(Arc::new(dict)),
             Err(err) => tracing::warn!(%err, "英和辞書を読み込めなかった"),
@@ -116,7 +117,7 @@ impl DictionaryRegistry {
         &self.dictionaries
     }
 
-    /// 登録順に引き、見つかったものを全部返す。
+    /// Query registered dictionaries in priority order, sharing resolved lemmas across sources.
     pub fn lookup(&self, surface: &str) -> Vec<DictEntry> {
         let surface = normalize_surface(surface);
         if surface.is_empty() {
@@ -165,11 +166,11 @@ impl Default for DictionaryRegistry {
     }
 }
 
-/// 字幕のトークンを辞書の見出し語に寄せる。
+/// Normalize a raw subtitle token toward a dictionary headword.
 ///
-/// 句読点と所有格を落として小文字にする。WordNet のように自前の
-/// 形態素解析を持つ辞書はこれを起点に、持たない辞書は
-/// `inflection_candidates` と併用する。
+/// Strips surrounding punctuation and trailing possessive `'s` and lowercases the token.
+/// Dictionaries with built-in morphological rules (such as WordNet) start from this form,
+/// while simpler dictionaries combine it with [`inflection_candidates`].
 pub fn normalize_surface(surface: &str) -> String {
     let trimmed = surface
         .replace(['’', '‘'], "'")
@@ -185,10 +186,9 @@ fn is_japanese(c: char) -> bool {
     ('\u{3040}'..='\u{30ff}').contains(&c) || ('\u{3400}'..='\u{9fff}').contains(&c)
 }
 
-/// 品詞を持たない辞書向けの、素朴な原形候補。
+/// Generate heuristic base-form candidates for dictionaries without morphological tables.
 ///
-/// WordNet の例外リストのような裏付けが無いので、候補を出して
-/// 辞書側に存在するものだけを採らせる。
+/// Callers filter the returned candidates against headwords actually present in their index.
 pub fn inflection_candidates(word: &str) -> Vec<String> {
     const RULES: &[(&str, &str)] = &[
         ("ies", "y"),
@@ -225,7 +225,7 @@ mod tests {
 
     #[test]
     fn normalizes_subtitle_tokens() {
-        // 字幕のトークンは句読点がくっついてくる
+        // Subtitle tokens arrive with surrounding punctuation attached.
         assert_eq!(normalize_surface("WELL,"), "well");
         assert_eq!(normalize_surface("dog's"), "dog");
         assert_eq!(normalize_surface("\"Stop!\""), "stop");
@@ -247,7 +247,7 @@ mod tests {
         let c = inflection_candidates("studies");
         assert!(c.contains(&"study".to_string()));
 
-        // 短すぎる候補は出さない
+        // Do not emit single-character stems.
         assert!(!inflection_candidates("as").contains(&"a".to_string()));
     }
 

@@ -86,11 +86,7 @@ export function selectStudioView(
       history =
         insertAt < 0
           ? [...history, synced]
-          : [
-              ...history.slice(0, insertAt),
-              synced,
-              ...history.slice(insertAt),
-            ];
+          : [...history.slice(0, insertAt), synced, ...history.slice(insertAt)];
     }
   }
 

@@ -6,7 +6,9 @@ import subprocess
 import tempfile
 import time
 
-parser = argparse.ArgumentParser(description="Nix のキャッシュ境界と変更後のビルド時間を検証する")
+parser = argparse.ArgumentParser(
+    description="Verify Nix derivation cache boundaries and measure incremental rebuild times"
+)
 parser.add_argument("--build", action="store_true", help="Build modified snapshots to measure duration")
 parser.add_argument("--output-dir", type=pathlib.Path, default=None, help="Output directory for logs")
 args = parser.parse_args()
@@ -35,9 +37,9 @@ def paths(ref):
 
 ref = "path:" + str(snapshot)
 baseline = paths(ref)
-assert baseline == paths("."), "検証用コピーと作業ツリーのビルドが一致しない"
+assert baseline == paths("."), "Snapshot derivation paths do not match working tree"
 results = {"baseline": baseline}
-print(f"検証ログ: {run}", flush=True)
+print(f"Benchmark directory: {run}", flush=True)
 
 
 def build(name):
@@ -70,18 +72,18 @@ for name, filename, addition in cases:
         path.write_text(original + addition)
         current = paths(ref)
         if name == "docs":
-            assert current == baseline, "ドキュメント変更で再ビルドされる"
+            assert current == baseline, "Documentation change invalidated derivations"
         elif name == "manifest":
-            assert current["deps"] != baseline["deps"], "Cargo 設定変更が依存キャッシュへ反映されない"
+            assert current["deps"] != baseline["deps"], "Cargo manifest change did not update dependency derivation"
         else:
-            assert current["deps"] == baseline["deps"], f"{name}: 依存キャッシュが無効化される"
-            assert current["app"] != baseline["app"], f"{name}: アプリ変更が反映されない"
+            assert current["deps"] == baseline["deps"], f"{name}: dependency cache derivation was invalidated"
+            assert current["app"] != baseline["app"], f"{name}: app derivation did not update"
             assert (current["frontend"] == baseline["frontend"]) == (name == "rust")
         results[name] = {"paths": current}
-        print(f"{name}: キャッシュ境界 OK", flush=True)
+        print(f"{name}: cache boundary OK", flush=True)
         if args.build and name in ("rust", "ui"):
             results[name]["seconds"] = build(name)
     finally:
         path.write_text(original)
     (run / "results.json").write_text(json.dumps(results, ensure_ascii=False, indent=2) + "\n")
-print(f"結果: {run / 'results.json'}", flush=True)
+print(f"Results: {run / 'results.json'}", flush=True)

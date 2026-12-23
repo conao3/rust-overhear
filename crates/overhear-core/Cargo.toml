@@ -8,7 +8,7 @@ description = "Capture, recognition, and translation pipeline for overhear"
 
 [features]
 default = ["april"]
-# libaprilasr.so へのリンクを要する。flake の devShell が APRIL_LIB_DIR を渡す。
+# Requires linking against libaprilasr.so; the flake devShell injects APRIL_LIB_DIR.
 april = []
 
 [dependencies]

@@ -1,5 +1,5 @@
-//! Google Cloud Translation API によるストラテジー。
-//! DeepL が対応しない言語ペア向け。
+//! Cloud translation strategy backed by Google Cloud Translation API v2
+//! for language pairs not covered by DeepL.
 
 use std::sync::Arc;
 use std::time::Duration;

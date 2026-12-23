@@ -1,7 +1,7 @@
-//! 翻訳エンジンのストラテジー。
+//! Pluggable translation engine strategy and registry.
 //!
-//! 既定はローカルモデル (Ollama)。DeepL / Google Translate は必要に応じて
-//! ユーザーが選ぶ。呼び出し側はどの実装が動いているかを知らない。
+//! Defaults to local Ollama inference; users can opt into DeepL or Google Cloud
+//! Translation without callers knowing which backend is active.
 
 use std::sync::{Arc, RwLock};
 
@@ -16,7 +16,7 @@ pub mod ollama;
 
 #[derive(Debug, Clone)]
 pub struct TranslatorCapabilities {
-    /// 外部へ本文を送るか。UI でローカルと外部を分けて見せるために使う。
+    /// Whether subtitle text leaves the host; used in UI badges to distinguish local vs cloud engines.
     pub sends_data_externally: bool,
     pub supported_target_langs: Vec<String>,
     pub max_chars_per_request: usize,
@@ -25,7 +25,7 @@ pub struct TranslatorCapabilities {
 #[derive(Debug, Clone)]
 pub struct Availability {
     pub available: bool,
-    /// 使えない理由 (API キー未設定、接続先が無い等)。
+    /// Human-readable reason the engine is unavailable (missing API key, unreachable daemon, etc.).
     pub reason: Option<String>,
 }
 
@@ -65,19 +65,19 @@ pub trait Translator: Send + Sync {
     fn id(&self) -> &'static str;
     fn display_name(&self) -> &str;
     fn capabilities(&self) -> TranslatorCapabilities;
-    /// 資格情報/接続先が揃っているか。UI の選択肢の活性/非活性に使う。
+    /// Check whether credentials and endpoints are ready; drives UI option enablement.
     async fn availability(&self) -> Availability;
     async fn translate(&self, req: &TranslateRequest) -> Result<String, TranslateError>;
-    /// 初回の翻訳が遅れないよう、モデルの読み込み等を先に済ませる。
+    /// Preload model weights or connection state so the first translation does not stall.
     async fn warm_up(&self) -> Result<(), TranslateError> {
         Ok(())
     }
 }
 
-/// 言語コードを英語の言語名にする。
+/// Map an ISO language code to its English language name for LLM prompts.
 ///
-/// LLM に渡すプロンプトは `ja` のようなコードだと小さいモデルが解釈を
-/// 誤り、別の言語で返してくる。名前で渡す。
+/// Smaller local models occasionally misinterpret bare codes like `ja` and reply
+/// in the wrong language unless given the full language name.
 pub fn language_name(code: &str) -> &str {
     match code.to_ascii_lowercase().split(['-', '_']).next() {
         Some("ja") => "Japanese",
@@ -94,17 +94,17 @@ pub fn language_name(code: &str) -> &str {
     }
 }
 
-/// 登録済みストラテジーの一覧と、既定エンジンの解決を持つ。
+/// Holds registered translation engines and tracks the active default engine.
 pub struct TranslatorRegistry {
     engines: Vec<Arc<dyn Translator>>,
-    /// モデルの切り替えのため、型のまま持っておく。
+    /// Retained with its concrete type so the active Ollama model tag can be updated at runtime.
     ollama: Arc<ollama::OllamaTranslator>,
-    /// 実行中に UI から切り替えられる。
+    /// Default engine ID, switchable at runtime from the UI.
     default_id: RwLock<String>,
 }
 
 impl TranslatorRegistry {
-    /// 既定の顔ぶれ。ローカルの Ollama を既定エンジンに据える。
+    /// Build the standard engine set with local `ollama` selected as default.
     pub fn with_defaults(keys: Arc<crate::secrets::ApiKeys>) -> anyhow::Result<Self> {
         let ollama = Arc::new(ollama::OllamaTranslator::from_env()?);
         let engines: Vec<Arc<dyn Translator>> = vec![
@@ -120,7 +120,7 @@ impl TranslatorRegistry {
         })
     }
 
-    /// 既定エンジンを切り替える。登録されていない id は拒む。
+    /// Switch the default translation engine; rejects unregistered engine IDs.
     pub fn set_default(&self, id: &str) -> anyhow::Result<()> {
         if self.get(id).is_none() {
             anyhow::bail!("翻訳エンジン {id} は登録されていない");
@@ -144,7 +144,7 @@ impl TranslatorRegistry {
         &self.engines
     }
 
-    /// 既定エンジンの準備を済ませる。
+    /// Warm up the active default translation engine.
     pub async fn warm_up_default(&self) {
         let Some(engine) = self.get(&self.default_id()) else {
             return;
@@ -170,10 +170,10 @@ impl TranslatorRegistry {
         self.engines.iter().find(|e| e.id() == id).cloned()
     }
 
-    /// 指定エンジンで翻訳し、失敗したら既定エンジンへフォールバックする。
-    /// フォールバックしたことは Translation::fallback_from に残す。
+    /// Translate with `preferred`, falling back to the default engine on failure
+    /// and recording the original engine ID in `Translation::fallback_from`.
     ///
-    /// 翻訳できなかったときは理由を返す (字幕そのものは止めない)。
+    /// Returns a human-readable error string on failure without stalling subtitle delivery.
     pub async fn translate(
         &self,
         engine_id: Option<&str>,

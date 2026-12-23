@@ -8,7 +8,7 @@ export default defineConfig({
   clearScreen: false,
   build: {
     rollupOptions: {
-      // 字幕バーは別ページ。クエリでの振り分けは配布ビルドで壊れる。
+      // Build the caption bar as a separate HTML entry; query-string routing breaks packaged builds.
       input: {
         main: resolve(import.meta.dirname, "index.html"),
         caption: resolve(import.meta.dirname, "caption.html"),

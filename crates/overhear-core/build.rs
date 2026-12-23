@@ -7,12 +7,11 @@ fn main() {
         return;
     }
 
-    // libaprilasr.so は nixpkgs の livecaptions の出力に同梱されている。
-    // april-asr 単体のパッケージは nixpkgs に無いため、これを直接リンクする。
-    // flake の devShell が APRIL_LIB_DIR を注入する。
+    // libaprilasr.so is bundled inside nixpkgs livecaptions because nixpkgs has no
+    // standalone april-asr package; the flake devShell and Nix build inject APRIL_LIB_DIR.
     if let Ok(dir) = env::var("APRIL_LIB_DIR") {
         println!("cargo:rustc-link-search=native={dir}");
-        // 実行時にも解決できるよう rpath を埋める。
+        // Embed rpath so the shared library resolves at runtime.
         println!("cargo:rustc-link-arg=-Wl,-rpath,{dir}");
     }
     println!("cargo:rustc-link-lib=dylib=aprilasr");

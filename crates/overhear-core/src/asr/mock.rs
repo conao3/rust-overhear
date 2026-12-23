@@ -1,7 +1,7 @@
-//! モデル無しでパイプライン全体を動かすための擬似エンジン。
+//! Deterministic mock ASR engine for running the full pipeline without native models.
 //!
-//! フロントエンドの開発と CI で使う。供給された音声量に応じて、
-//! 用意した文を 1 語ずつ Partial として伸ばし、文末で Final を出す。
+//! Used during frontend development and CI: emits canned sentences word by word as
+//! `Partial` updates proportional to fed audio duration, finalizing at sentence end.
 
 use anyhow::Result;
 use tokio::sync::mpsc::UnboundedSender;
@@ -14,18 +14,18 @@ const SENTENCES: &[&str] = &[
     "how much wood would a woodchuck chuck",
 ];
 
-/// 1 語を出すのに要する音声の長さ。
+/// Audio duration required to advance one mock word.
 const MS_PER_WORD: u64 = 400;
 
 pub struct MockRecognizer {
     tx: UnboundedSender<AsrEvent>,
     sample_rate: u32,
     fed_samples: u64,
-    /// 現在の文の index。
+    /// Index of the active canned sentence.
     sentence: usize,
-    /// 現在の文で出し終えた語数。
+    /// Number of words emitted so far in the active sentence.
     emitted: usize,
-    /// 現在の文を開始した時点の累積 ms。
+    /// Cumulative fed audio timestamp (ms) at the start of the active sentence.
     sentence_start_ms: u64,
 }
 

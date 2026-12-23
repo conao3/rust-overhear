@@ -25,7 +25,7 @@ export type Segment = {
   audioUrl: string;
   tokens: Token[];
   translations: Translation[];
-  /** 直近の翻訳が失敗した理由。訳が付けば消える。 */
+  /** Error reason from the most recent failed translation attempt; cleared once translated. */
   translationError: string | null;
 };
 
@@ -67,7 +67,7 @@ export type DictSense = {
 
 export type DictEntry = {
   lemma: string;
-  /** 品詞。辞書によっては持たない (英和など)。 */
+  /** Localized part-of-speech label, if provided by the dictionary. */
   posLabel: string | null;
   ipaUs: string | null;
   source: string;
@@ -98,7 +98,7 @@ export type Preferences = {
   refinementError: string | null;
   targetLang: string;
   ollamaModel: string;
-  /** pull 済みの Ollama モデル。Ollama に繋がらなければ空。 */
+  /** Locally pulled Ollama model tags (empty when Ollama is unreachable). */
   ollamaModels: string[];
   apiKeys: { engineId: string; configured: boolean }[];
 };

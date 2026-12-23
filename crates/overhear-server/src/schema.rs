@@ -1,7 +1,7 @@
-//! Query / Mutation / Subscription。
+//! GraphQL Query, Mutation, and Subscription roots.
 //!
-//! Subscription が本体で、interim → final の差し替えも同じ id の更新として
-//! `segmentUpdates` に流れる。フロントは Apollo の正規化キャッシュで受ける。
+//! Subscriptions drive live updates: interim -> final replacements and translations
+//! stream over `segmentUpdates` under the same segment ID into Apollo's normalized cache.
 
 use std::sync::Arc;
 
@@ -61,7 +61,7 @@ impl QueryRoot {
         (*engine(ctx).ruby_updates.borrow()).into()
     }
 
-    /// 直近の segment を古い順に返す。
+    /// Return recent subtitle segments ordered oldest to newest.
     async fn segments(&self, ctx: &Context<'_>, limit: Option<i32>) -> Vec<Segment> {
         let overhear = engine(ctx);
         let limit = limit.unwrap_or(50).clamp(1, 500) as usize;
@@ -82,7 +82,7 @@ impl QueryRoot {
         capture_state(&engine(ctx))
     }
 
-    /// 音声の入出力ノード。どこの音を拾うかを選ばせる。
+    /// Available PipeWire audio sink and source nodes for capture selection.
     async fn audio_devices(&self, ctx: &Context<'_>) -> Vec<AudioDevice> {
         engine(ctx)
             .audio_devices()
@@ -91,7 +91,7 @@ impl QueryRoot {
             .collect()
     }
 
-    /// 単語を辞書で引く。活用は見出し語へ解かれる。
+    /// Look up a word across registered dictionaries, resolving inflected forms.
     async fn lookup(&self, ctx: &Context<'_>, word: String) -> Vec<DictEntry> {
         engine(ctx)
             .lookup(&word)
@@ -127,12 +127,12 @@ impl QueryRoot {
         Ok(clamp_i64_to_i32(count))
     }
 
-    /// 設定タブの値。
+    /// Current persisted user preferences and runtime options.
     async fn preferences(&self, ctx: &Context<'_>) -> Preferences {
         preferences(&engine(ctx)).await
     }
 
-    /// 登録済み翻訳ストラテジーの一覧と利用可否。
+    /// Registered translation engines and their current availability.
     async fn translation_engines(&self, ctx: &Context<'_>) -> Vec<TranslationEngineInfo> {
         translation_engines(&engine(ctx)).await
     }
@@ -157,7 +157,7 @@ async fn translation_engines(overhear: &Overhear) -> Vec<TranslationEngineInfo> 
     out
 }
 
-/// 設定できる API キーのエンジン。
+/// Cloud translation engine IDs that accept stored API keys.
 const API_KEY_ENGINES: &[&str] = &["deepl", "google"];
 
 async fn preferences(overhear: &Overhear) -> Preferences {
@@ -216,7 +216,7 @@ impl MutationRoot {
         Ok(preferences(&overhear).await)
     }
 
-    /// 拾う先を切り替える。deviceId を省くと既定シンクに戻る。
+    /// Switch the active PipeWire capture device (omit `deviceId` to use the default sink).
     async fn set_capture_device(
         &self,
         ctx: &Context<'_>,
@@ -229,7 +229,7 @@ impl MutationRoot {
         Ok(capture_state(&overhear))
     }
 
-    /// 自動翻訳に使うエンジンを切り替える。次の起動にも持ち越す。
+    /// Switch and persist the default translation engine.
     async fn set_default_translator(
         &self,
         ctx: &Context<'_>,
@@ -242,7 +242,7 @@ impl MutationRoot {
         Ok(translation_engines(&overhear).await)
     }
 
-    /// 訳す先の言語を切り替える。次の起動にも持ち越す。
+    /// Switch and persist the target translation language.
     async fn set_target_lang(
         &self,
         ctx: &Context<'_>,
@@ -255,7 +255,7 @@ impl MutationRoot {
         Ok(preferences(&overhear).await)
     }
 
-    /// Ollama のモデルを切り替える。次の起動にも持ち越す。
+    /// Switch and persist the active Ollama model tag.
     async fn set_ollama_model(
         &self,
         ctx: &Context<'_>,
@@ -268,7 +268,7 @@ impl MutationRoot {
         Ok(preferences(&overhear).await)
     }
 
-    /// API キーを Secret Service に保存する。key を省くと消す。
+    /// Store an API key in Secret Service (omit or pass empty `key` to delete).
     async fn set_api_key(
         &self,
         ctx: &Context<'_>,
@@ -283,7 +283,7 @@ impl MutationRoot {
         }
         let overhear = engine(ctx);
         let id = engine_id.to_string();
-        // Secret Service は D-Bus の同期呼び出しなので、ランタイムを止めない。
+        // Secret Service talks over synchronous D-Bus I/O; offload from Tokio worker threads.
         let result = tokio::task::spawn_blocking({
             let overhear = Arc::clone(&overhear);
             move || overhear.set_api_key(&id, key.as_deref())
@@ -294,10 +294,9 @@ impl MutationRoot {
         Ok(preferences(&overhear).await)
     }
 
-    /// segment の 1 語を語彙ストアへ保存する。
+    /// Save a word from a subtitle segment into the persistent vocabulary store.
     ///
-    /// 保存時点の文/訳/語義/音声を焼き付けるので、後から segment が
-    /// 消えても残る。
+    /// Bakes a self-contained snapshot of the sentence, translation, gloss, and WAV clip.
     async fn save_vocab(
         &self,
         ctx: &Context<'_>,
@@ -332,7 +331,7 @@ impl MutationRoot {
             .map_err(|e| async_graphql::Error::new(e.to_string()))
     }
 
-    /// 語彙を Anki へ送る。1 件ずつ失敗理由を返す。
+    /// Export selected vocabulary entries to AnkiConnect with per-item failure reporting.
     async fn export_to_anki(
         &self,
         ctx: &Context<'_>,
@@ -357,17 +356,16 @@ impl MutationRoot {
         result
     }
 
-    /// 指定時間だけ入力を無音として扱う。
+    /// Mute audio capture for `ms` milliseconds.
     ///
-    /// 聞き直しの再生音は既定シンクの monitor に戻ってくるため、
-    /// フロントは再生の前後をこれで挟む。
+    /// Prevents replaying a saved clip on the default sink monitor from re-entering ASR.
     async fn mute_capture(&self, ctx: &Context<'_>, ms: i32) -> CaptureState {
         let overhear = engine(ctx);
         overhear.mute_for(ms.clamp(0, 60_000) as u64);
         capture_state(&overhear)
     }
 
-    /// segment の翻訳を待ち行列に積む。訳は segmentUpdates で届く。
+    /// Enqueue translation for a segment; completed text arrives via `segmentUpdates`.
     async fn request_translation(
         &self,
         ctx: &Context<'_>,
@@ -380,7 +378,7 @@ impl MutationRoot {
         Ok(true)
     }
 
-    /// 任意のエンジンで翻訳を引き直す。結果は translations に追加される。
+    /// Re-translate a segment with a chosen engine; updates its entry in `translations`.
     async fn retranslate(
         &self,
         ctx: &Context<'_>,
@@ -404,7 +402,7 @@ impl SubscriptionRoot {
         WatchStream::new(engine(ctx).ruby_updates.subscribe()).map(RubySettings::from)
     }
 
-    /// 新規 segment と差し替えの両方がここに流れる。
+    /// Live stream of new segments, interim/final replacements, refinements, and translations.
     async fn segment_updates(&self, ctx: &Context<'_>) -> impl Stream<Item = Segment> {
         let overhear = engine(ctx);
         BroadcastStream::new(overhear.updates.subscribe())

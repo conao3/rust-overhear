@@ -1,9 +1,9 @@
 /**
- * 設定タブ。訳す先の言語、Ollama のモデル、外部翻訳の API キー。
+ * Studio Settings tab for target language, Ollama model, refinement, and cloud API keys.
  *
- * 値はサーバが settings.json と Secret Service に残すので、ここは
- * 変えた値を送って返ってきた状態を出すだけ。API キーは送るだけで、
- * サーバからは「入っているか」しか返らない。
+ * Persistence lives on the server (`settings.json` and Secret Service); this panel
+ * submits mutations and renders the returned state. Secret values are write-only and
+ * reported back solely as boolean `configured` flags.
  */
 import { useMutation, useQuery } from "@apollo/client/react";
 import { useEffect, useState } from "react";
@@ -162,7 +162,7 @@ export function SettingsPanel() {
     refetchQueries: [PREFERENCES, CAPTURE_STATE],
     awaitRefetchQueries: true,
   });
-  // 変えたら設定とエンジンの利用可否を取り直す。
+  // Refetch preferences and engine availability after mutations.
   const refresh = { refetchQueries: [PREFERENCES, TRANSLATION_ENGINES] };
   const [setTargetLang] = useMutation(SET_TARGET_LANG, refresh);
   const [setOllamaModel] = useMutation(SET_OLLAMA_MODEL, refresh);

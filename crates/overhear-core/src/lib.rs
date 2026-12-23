@@ -1,6 +1,6 @@
-//! overhear のコア。システム音声のキャプチャ、音声認識、翻訳を受け持つ。
+//! Core runtime for `overhear`: system audio capture, speech recognition, dictionaries, and translation.
 //!
-//! GraphQL / Tauri といった外側の層はこの crate を射影するだけにしてある。
+//! Outer layers (GraphQL server and Tauri shell) act as thin projections over this crate.
 
 pub mod anki;
 pub mod asr;
@@ -21,9 +21,9 @@ pub use pipeline::{EngineChoice, Overhear, RuntimeConfig};
 
 use std::path::PathBuf;
 
-/// 語彙/音声/設定の置き場所。
+/// Persistent directory for vocabulary, saved audio clips, and `settings.json`.
 ///
-/// `OVERHEAR_DATA_DIR` → `$XDG_DATA_HOME/overhear` → `~/.local/share/overhear` の順に決める。
+/// Resolved in order: `OVERHEAR_DATA_DIR` -> `$XDG_DATA_HOME/overhear` -> `~/.local/share/overhear`.
 pub fn data_dir() -> anyhow::Result<PathBuf> {
     std::env::var("OVERHEAR_DATA_DIR")
         .map(PathBuf::from)

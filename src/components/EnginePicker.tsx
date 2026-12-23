@@ -1,9 +1,8 @@
 /**
- * 翻訳ストラテジーの選択。
+ * Translation engine selector.
  *
- * capabilities の sends_data_externally をそのまま UI に出し、
- * ローカルと外部送信を視覚的に分ける。availability が false の
- * エンジンは理由つきで非活性にする。
+ * Surfaces `capabilities.sendsDataExternally` directly so local and cloud engines are
+ * visually distinct, and disables unavailable engines alongside their reason.
  */
 import {
   Button,

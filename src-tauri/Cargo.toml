@@ -10,9 +10,9 @@ description = "overhear desktop application"
 name = "overhear_lib"
 
 [features]
-# `tauri build` が自動で付けるのと同じもの。
-# これが無いと dist を埋め込まず devUrl (localhost:1420) を見に行くため、
-# 配布ビルドが真っ白になる。nix の packages.default はこれを有効にする。
+# Matches the feature automatically enabled by `tauri build`.
+# Without this feature Tauri loads `devUrl` (localhost:1420) instead of embedding `dist`,
+# leaving packaged builds blank. Nix `packages.default` enables this explicitly.
 custom-protocol = ["tauri/custom-protocol"]
 
 [build-dependencies]

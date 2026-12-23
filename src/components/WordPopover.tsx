@@ -5,7 +5,12 @@
  * full-window modal dialog in compact caption overlay windows (`<= 320px` tall).
  */
 import { useQuery } from "@apollo/client/react";
-import { useEffect, useState, useSyncExternalStore, type RefObject } from "react";
+import {
+  useEffect,
+  useState,
+  useSyncExternalStore,
+  type RefObject,
+} from "react";
 import {
   Button,
   Dialog,

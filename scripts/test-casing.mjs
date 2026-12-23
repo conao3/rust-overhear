@@ -37,7 +37,12 @@ test("caseWords treats Unicode closing quotes as sentence endings", () => {
     { surface: "OK?\u2019", sentenceEnd: false },
     { surface: "YES", sentenceEnd: false },
   ];
-  assert.deepEqual(caseWords(words), ["Stop.\u201d", "Wait", "ok?\u2019", "Yes"]);
+  assert.deepEqual(caseWords(words), [
+    "Stop.\u201d",
+    "Wait",
+    "ok?\u2019",
+    "Yes",
+  ]);
 });
 
 test("displayText leaves mixed-case text untouched", () => {

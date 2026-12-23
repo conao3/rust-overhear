@@ -1,18 +1,18 @@
-//! 子プロセスを親より長生きさせないための共通処理。
+//! Shared child-process lifecycle guard preventing orphaned subprocesses.
 //!
-//! 親が SIGKILL された場合 Drop は走らないため、`Command` の Drop や
-//! 明示的な kill だけでは子が孤児として残る。実際に `pw-record` と
-//! april-asr を抱えたサーバが複数残り、1 コアずつ食い続ける事故になった。
-//! カーネル側の仕組み (PR_SET_PDEATHSIG) で確実に落とす。
+//! Rust `Drop` handlers do not run when the parent receives `SIGKILL`, which would
+//! otherwise leave orphaned `pw-record`, `whisper-server`, or `overhear-server`
+//! processes burning CPU in the background. On Linux, `PR_SET_PDEATHSIG` asks the
+//! kernel to deliver `SIGKILL` automatically whenever the parent exits.
 
 use std::io;
 use std::os::unix::process::CommandExt;
 use std::process::Command;
 
-/// 親プロセスが死んだら SIGKILL を受け取るよう設定する。
+/// Configure `cmd` so the child receives `SIGKILL` if its parent process dies.
 ///
-/// `pre_exec` は fork 後 exec 前に走るので、ここでの操作は
-/// async-signal-safe なものに限る (prctl は該当する)。
+/// `pre_exec` runs between `fork` and `exec`, so only async-signal-safe syscalls
+/// such as `prctl` and `getppid` are permitted here.
 pub fn die_with_parent(command: &mut Command) -> &mut Command {
     unsafe {
         command.pre_exec(|| {
@@ -20,8 +20,8 @@ pub fn die_with_parent(command: &mut Command) -> &mut Command {
             if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL) != 0 {
                 return Err(io::Error::last_os_error());
             }
-            // 設定の直前に親が死んでいた場合、シグナルは届かない。
-            // 親が変わっていたら自分で降りる。
+            // Guard against the race where the parent died right before `prctl`:
+            // if reparented already, exit immediately.
             if libc::getppid() == 1 {
                 libc::_exit(0);
             }

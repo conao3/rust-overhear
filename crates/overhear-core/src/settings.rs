@@ -1,7 +1,7 @@
-//! UI から変えた設定の永続化。
+//! Persistence for user preferences modified from the UI.
 //!
-//! 字幕や履歴と違い、選んだ翻訳エンジンや音源は次の起動でも同じであって
-//! ほしい。データディレクトリの `settings.json` に置く。
+//! Stores sticky choices (translator, audio device, target language, Ollama model,
+//! ruby settings, and refinement toggle) in `settings.json` under the data directory.
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -12,13 +12,13 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Settings {
-    /// 既定の翻訳エンジン。
+    /// Default translation engine ID.
     pub translator: Option<String>,
-    /// 拾うノード。None なら既定シンク。
+    /// Selected PipeWire capture node (`None` follows the default sink).
     pub capture_target: Option<String>,
-    /// 訳す先の言語 (`ja` 等)。
+    /// Target translation language code (for example `"ja"`).
     pub target_lang: Option<String>,
-    /// Ollama で使うモデル。
+    /// Preferred Ollama model tag.
     pub ollama_model: Option<String>,
     pub refinement_enabled: bool,
     pub ruby: RubySettings,
@@ -90,7 +90,7 @@ impl SettingsStore {
         self.current.lock().map(|s| s.clone()).unwrap_or_default()
     }
 
-    /// 設定を書き換えて保存する。
+    /// Mutate in-memory settings and atomically persist `settings.json`.
     pub fn update(&self, change: impl FnOnce(&mut Settings)) -> Result<()> {
         let mut current = self
             .current
@@ -108,7 +108,9 @@ impl SettingsStore {
             use std::os::unix::fs::OpenOptionsExt;
             opts.mode(0o600);
         }
-        let mut file = opts.open(&tmp).with_context(|| format!("failed to open {}", tmp.display()))?;
+        let mut file = opts
+            .open(&tmp)
+            .with_context(|| format!("failed to open {}", tmp.display()))?;
         {
             use std::io::Write;
             file.write_all(text.as_bytes())
@@ -121,7 +123,8 @@ impl SettingsStore {
             use std::os::unix::fs::PermissionsExt;
             let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600));
         }
-        std::fs::rename(&tmp, &self.path).with_context(|| format!("failed to replace {}", self.path.display()))?;
+        std::fs::rename(&tmp, &self.path)
+            .with_context(|| format!("failed to replace {}", self.path.display()))?;
         *current = updated;
         Ok(())
     }

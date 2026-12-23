@@ -1,13 +1,13 @@
-//! Tauri 側の責務はウィンドウとプロセス管理だけに絞ってある。
+//! Tauri desktop shell restricted to windowing, shortcuts, tray, and process supervision.
 //!
-//! ドメインロジックは overhear-server (GraphQL) が持ち、WebView は
-//! Apollo Client で 127.0.0.1 の HTTP / WebSocket に話しかける。
-//! 起動時に生成されたポートとトークンを初期化スクリプトで流し込む。
+//! Domain logic lives in `overhear-server` (GraphQL); WebViews talk directly to its
+//! `127.0.0.1` HTTP and WebSocket endpoints via Apollo Client using an initialization
+//! script populated with the ephemeral port and bearer token at startup.
 //!
-//! ウィンドウは 2 枚。
+//! Manages two windows:
 //!
-//! - `caption` - 常時最前面/枠なしの字幕バー。動画の上に重ねて使う
-//! - `main`   - 履歴/語彙/設定を操作するスタジオ
+//! - `caption` - Always-on-top borderless subtitle overlay docked near the bottom of the screen
+//! - `main`    - Studio window for subtitle history, saved vocabulary, and settings
 
 mod autostart;
 mod caption_visibility;
@@ -22,14 +22,14 @@ use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder}
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
 use tauri_plugin_window_state::{AppHandleExt, StateFlags, WindowExt};
 
-/// 字幕バーの高さ。画面下部にこの高さで貼り付ける。
+/// Default height of the bottom-docked caption bar.
 const CAPTION_HEIGHT: f64 = 150.0;
-/// 字幕バーの幅を画面幅のどれだけにするか。
+/// Default caption bar width as a fraction of the primary monitor width.
 const CAPTION_WIDTH_RATIO: f64 = 0.72;
-/// 画面下端からの余白。
+/// Bottom margin separating the caption bar from the monitor edge.
 const CAPTION_BOTTOM_MARGIN: f64 = 64.0;
 
-/// 常時最前面/枠なしの字幕バーを画面下部に貼る。
+/// Create the always-on-top borderless caption overlay window.
 fn build_caption_window(app: &AppHandle, script: &str) -> Result<WebviewWindow> {
     let window = WebviewWindowBuilder::new(app, "caption", WebviewUrl::App("caption.html".into()))
         .title("overhear - 字幕")
@@ -42,8 +42,8 @@ fn build_caption_window(app: &AppHandle, script: &str) -> Result<WebviewWindow> 
         .initialization_script(script)
         .build()?;
 
-    // 画面下部の中央へ寄せ、前回動かした位置と大きさがあればそちらに戻す。
-    // モニタが取れない環境では既定位置のままにする。
+    // Center near the bottom of the primary monitor first, then restore any saved
+    // position and size (falling back to default placement if monitor queries fail).
     if let Ok(Some(monitor)) = window.primary_monitor() {
         let size = monitor.size().to_logical::<f64>(monitor.scale_factor());
         let width = size.width * CAPTION_WIDTH_RATIO;
@@ -61,15 +61,15 @@ fn build_caption_window(app: &AppHandle, script: &str) -> Result<WebviewWindow> 
     Ok(window)
 }
 
-/// 共通で復元するのは位置と大きさ。字幕バーの表示状態は別に復元する。
+/// Restore only position and size generically; caption visibility is tracked separately.
 fn window_state_flags() -> StateFlags {
     StateFlags::POSITION | StateFlags::SIZE | StateFlags::MAXIMIZED
 }
 
-/// 動かした/大きさを変えたら、落ち着いたところでディスクへ書く。
+/// Debounce move and resize events and flush window geometry to disk once settled.
 ///
-/// プラグインが書くのは正常終了のときだけで、ログアウトやシグナルで
-/// 終わると動かした位置が残らない。
+/// `tauri-plugin-window-state` flushes automatically only on graceful exit, which would
+/// otherwise lose geometry changes across session logouts or signal terminations.
 fn save_window_state_on_change(window: &WebviewWindow) {
     let generation = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
     let app = window.app_handle().clone();
@@ -89,10 +89,9 @@ fn save_window_state_on_change(window: &WebviewWindow) {
             if generation.load(Ordering::Relaxed) != mine {
                 return;
             }
-            // 保存はメインスレッドで行う。プラグインはキャッシュのロックを
-            // 握ったままウィンドウの状態を読み、別スレッドからだとその読み取りが
-            // メインスレッド待ちになる。メインスレッドは移動の処理で同じロックを
-            // 待つので、互いに待ち合って画面が止まる。
+            // Save strictly on the main thread: `save_window_state` holds the plugin cache
+            // lock while querying GTK window geometry, which dispatches back to the main
+            // thread and would deadlock against move/resize handlers waiting on that lock.
             let main_app = app.clone();
             let _ = app.run_on_main_thread(move || {
                 if let Err(err) = main_app.save_window_state(window_state_flags()) {
@@ -114,7 +113,7 @@ fn build_studio_window(app: &AppHandle, script: &str, visible: bool) -> Result<W
     )
 }
 
-/// 表示中なら隠し、隠れていれば出す。
+/// Toggle window visibility between hidden and focused.
 fn toggle_window(app: &AppHandle, label: &str) {
     let handle = app.clone();
     let label = label.to_owned();
@@ -219,7 +218,7 @@ fn build_tray(app: &AppHandle) -> Result<()> {
                 }
             }
             "launch_at_login" => {
-                // クリックでチェックは既に反転している。ファイルの実態に合わせ直す。
+                // The menu check state already flipped on click; re-sync it with the file on disk.
                 let result = if autostart::is_enabled(&autostart_dir) {
                     autostart::disable(&autostart_dir)
                 } else {
@@ -244,8 +243,14 @@ pub fn main(args: Vec<std::ffi::OsString>) -> i32 {
         return 0;
     }
     overhear_cli::run::<cli::Cli>(args, |cli| match cli.command {
-        Some(cli::Command::App(cli::AppCommand::StartApp(args))) => { run(args.autostart); Ok(()) }
-        None => { run(false); Ok(()) }
+        Some(cli::Command::App(cli::AppCommand::StartApp(args))) => {
+            run(args.autostart);
+            Ok(())
+        }
+        None => {
+            run(false);
+            Ok(())
+        }
     })
 }
 
@@ -257,18 +262,18 @@ fn run(from_autostart: bool) {
         )
         .init();
 
-    // Ctrl+Alt+O で字幕バー、Ctrl+Alt+S でスタジオを出し入れする。
+    // Global shortcuts: Ctrl+Alt+O toggles the caption bar; Ctrl+Alt+S toggles Studio.
     let caption_shortcut = Shortcut::new(Some(Modifiers::CONTROL | Modifiers::ALT), Code::KeyO);
     let studio_shortcut = Shortcut::new(Some(Modifiers::CONTROL | Modifiers::ALT), Code::KeyS);
 
-    // 2 つ目を起動したら、そちらは終わって既に動いているほうのスタジオを出す。
+    // Secondary launches exit after signaling the running primary instance to focus Studio.
     let listener = match single_instance::acquire() {
         Ok(single_instance::Instance::Secondary) => {
             tracing::info!("overhear は既に動いているので、そちらのスタジオを出して終わる");
             return;
         }
         Ok(single_instance::Instance::Primary { lock, listener }) => {
-            // ロックはプロセスが終わるまで持つ。
+            // Keep the single-instance lock alive for the lifetime of the process.
             std::mem::forget(lock);
             Some(listener)
         }
@@ -282,14 +287,14 @@ fn run(from_autostart: bool) {
         .plugin(
             tauri_plugin_window_state::Builder::default()
                 .with_state_flags(window_state_flags())
-                // 字幕バーは既定の位置へ置いてから戻すので、自動では戻さない。
+                // Exclude `caption` from automatic startup restoration so default docking runs first.
                 .skip_initial_state("caption")
                 .build(),
         )
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()
                 .with_handler(move |app, shortcut, event| {
-                    // 押し下げだけを拾う (離した分で二重に反応させない)。
+                    // Act only on key press so key release does not fire a second toggle.
                     if event.state() != ShortcutState::Pressed {
                         return;
                     }
@@ -311,7 +316,7 @@ fn run(from_autostart: bool) {
                     }
                 });
             }
-            // 他のアプリが同じキーを使っていても起動は続ける。トレイからは操作できる。
+            // Continue startup even if another app holds the shortcut; the tray menu still works.
             for shortcut in [caption_shortcut, studio_shortcut] {
                 if let Err(err) = app.global_shortcut().register(shortcut) {
                     tracing::warn!(%err, ?shortcut, "グローバルホットキーを登録できなかった");
@@ -329,12 +334,12 @@ fn run(from_autostart: bool) {
             if show_caption {
                 build_caption_window(handle, &script)?;
             }
-            // ログイン時はスタジオを出さない。字幕バーは前回の表示状態に従う。
+            // Suppress the Studio window during login autostart; caption follows saved visibility.
             let studio = build_studio_window(handle, &script, !from_autostart)?;
             save_window_state_on_change(&studio);
             build_tray(handle)?;
 
-            // サーバが落ちたら起動し直し、各ウィンドウを新しい接続先で読み込み直す。
+            // Restart `overhear-server` on unexpected exit and reload open webviews with the new endpoint.
             let reload_handle = handle.clone();
             let give_up_handle = handle.clone();
             supervisor.watch(
@@ -364,7 +369,7 @@ fn run(from_autostart: bool) {
                     }
                 },
             );
-            // サーバの寿命をアプリに合わせる。
+            // Stop `overhear-server` cleanly when the Tauri app exits.
             app.manage(supervisor);
             Ok(())
         })

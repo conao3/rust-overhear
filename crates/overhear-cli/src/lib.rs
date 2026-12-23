@@ -375,13 +375,30 @@ mod tests {
 #[cfg(test)]
 mod normalize_help_tests {
     use super::*;
-    fn os(items: &[&str]) -> Vec<OsString> { items.iter().map(OsString::from).collect() }
+    fn os(items: &[&str]) -> Vec<OsString> {
+        items.iter().map(OsString::from).collect()
+    }
     #[test]
     fn normalize_help_rewrites_trailing_help() {
-        assert_eq!(normalize_help(os(&["overhear", "help"])), os(&["overhear", "--help"]));
-        assert_eq!(normalize_help(os(&["overhear", "--debug", "help"])), os(&["overhear", "--debug", "--help"]));
-        assert_eq!(normalize_help(os(&["overhear", "--output=json", "help"])), os(&["overhear", "--output=json", "--help"]));
-        assert_eq!(normalize_help(os(&["overhear", "--output", "json", "help"])), os(&["overhear", "--output", "json", "--help"]));
-        assert_eq!(normalize_help(os(&["overhear", "--output", "help"])), os(&["overhear", "--output", "help"]));
+        assert_eq!(
+            normalize_help(os(&["overhear", "help"])),
+            os(&["overhear", "--help"])
+        );
+        assert_eq!(
+            normalize_help(os(&["overhear", "--debug", "help"])),
+            os(&["overhear", "--debug", "--help"])
+        );
+        assert_eq!(
+            normalize_help(os(&["overhear", "--output=json", "help"])),
+            os(&["overhear", "--output=json", "--help"])
+        );
+        assert_eq!(
+            normalize_help(os(&["overhear", "--output", "json", "help"])),
+            os(&["overhear", "--output", "json", "--help"])
+        );
+        assert_eq!(
+            normalize_help(os(&["overhear", "--output", "help"])),
+            os(&["overhear", "--output", "help"])
+        );
     }
 }

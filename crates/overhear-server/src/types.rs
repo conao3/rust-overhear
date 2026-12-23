@@ -90,7 +90,7 @@ pub struct Translation {
     pub engine_id: ID,
     pub text: String,
     pub target_lang: String,
-    /// 指定エンジンが失敗して代替した場合の元エンジン。
+    /// Original engine ID when automatic fallback handled a failed primary translator.
     pub fallback_from: Option<ID>,
 }
 
@@ -104,10 +104,10 @@ pub struct Segment {
     pub tokens: Vec<Token>,
     /// Translations keyed by engine id; retranslate replaces an existing engine entry or adds a new one.
     pub translations: Vec<Translation>,
-    /// 直近の翻訳が失敗した理由。訳が付けば消える。
+    /// Error reason from the most recent failed translation attempt; cleared once translated.
     pub translation_error: Option<String>,
     pub asr_engine: String,
-    /// 音声の実体。GraphQL にバイナリは載せない。
+    /// Relative HTTP path (`/audio/{id}.wav`) serving the segment WAV clip.
     pub audio_url: String,
 }
 
@@ -131,13 +131,13 @@ pub struct CaptureState {
     pub buffered_ms: i32,
     pub asr_engine: String,
     pub target_lang: String,
-    /// 聞き直しの再生中は入力を無音として扱っている。
+    /// Whether audio capture is temporarily muted (for example during clip replay).
     pub muted: bool,
-    /// two-pass ASR の後段が有効か。
+    /// Whether second-pass `whisper.cpp` refinement is enabled.
     pub refiner: Option<String>,
-    /// 拾っているノード。None なら既定シンク。
+    /// Active PipeWire capture node name (`None` when tracking the default sink).
     pub capture_target: Option<String>,
-    /// 翻訳を待っている segment の数。
+    /// Number of segments currently queued for translation.
     pub translation_backlog: i32,
 }
 
@@ -193,16 +193,16 @@ pub enum Pos {
 #[derive(SimpleObject, Clone)]
 pub struct DictSense {
     pub definition: String,
-    /// 同じ synset に属する語。
+    /// Synonyms belonging to the same synset.
     pub synonyms: Vec<String>,
     pub examples: Vec<String>,
 }
 
 #[derive(SimpleObject, Clone)]
 pub struct DictEntry {
-    /// 活用を解いた見出し語。
+    /// Resolved dictionary headword (lemma).
     pub lemma: String,
-    /// 品詞。辞書によっては持たない (英和など)。
+    /// Localized part-of-speech label, if provided by the dictionary.
     pub pos: Option<Pos>,
     pub pos_label: Option<String>,
     pub ipa_us: Option<String>,
@@ -215,11 +215,11 @@ pub struct VocabItem {
     pub id: ID,
     pub lemma: String,
     pub surface: String,
-    /// 保存した時点の文。元の segment が消えても読める。
+    /// Source sentence snapshot captured when the vocabulary item was saved.
     pub sentence: String,
     pub translation: Option<String>,
     pub definition: Option<String>,
-    /// 焼き付けた音声があるか。実体は Anki 書き出し時に使う。
+    /// Whether a baked WAV clip exists on disk for Anki export.
     pub has_audio: bool,
     pub created_at: String,
     pub anki_note_id: Option<String>,
@@ -299,9 +299,9 @@ impl From<core_pipeline::AnkiExportResult> for AnkiExportResult {
 #[derive(Enum, Copy, Clone, Eq, PartialEq)]
 #[graphql(remote = "core_devices::DeviceKind")]
 pub enum DeviceKind {
-    /// 再生側。monitor を掴めばシステム音声になる。
+    /// Output sink device (captured via its monitor stream for system audio).
     Sink,
-    /// 録音側。マイクなど。
+    /// Input source device (such as a microphone).
     Source,
 }
 
@@ -326,7 +326,7 @@ impl From<core_devices::AudioDevice> for AudioDevice {
     }
 }
 
-/// スタジオの設定タブで変えられる値。
+/// User preferences configurable from the Studio Settings tab.
 #[derive(SimpleObject)]
 pub struct Preferences {
     pub refinement_enabled: bool,
@@ -335,12 +335,12 @@ pub struct Preferences {
     pub refinement_error: Option<String>,
     pub target_lang: String,
     pub ollama_model: String,
-    /// pull 済みの Ollama モデル。Ollama に繋がらなければ空。
+    /// Locally pulled Ollama model tags (empty when Ollama is unreachable).
     pub ollama_models: Vec<String>,
     pub api_keys: Vec<ApiKeyState>,
 }
 
-/// キーそのものは返さない。入っているかどうかだけ。
+/// Reports only whether an API key is configured, never the secret value itself.
 #[derive(SimpleObject)]
 pub struct ApiKeyState {
     pub engine_id: ID,

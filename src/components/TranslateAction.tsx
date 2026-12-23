@@ -1,7 +1,7 @@
 /**
- * 訳が無い行の「訳す」ボタンと、翻訳中/失敗の表示。
+ * Per-segment translate button and pending/error status indicator.
  *
- * 既定のエンジンが「翻訳しない」のときは何も出さない。
+ * Renders nothing when the default translation engine is `none`.
  */
 import { Button } from "react-aria-components";
 

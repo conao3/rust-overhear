@@ -1,8 +1,8 @@
-//! PipeWire からのシステム音声キャプチャ。
+//! System audio capture from PipeWire.
 //!
-//! MVP は `pw-record` を subprocess として起動し、stdout の raw PCM を読む。
-//! `stream.capture.sink=true` を渡すと既定シンクの monitor に接続されるため、
-//! ブラウザ/プレイヤー/会議アプリのいずれが鳴らしていても拾える。
+//! Spawns `pw-record` as a child process and reads raw PCM16 samples from stdout.
+//! Passing `stream.capture.sink=true` attaches to the sink monitor so audio from
+//! browsers, media players, and meeting apps is captured uniformly.
 
 use std::io::{ErrorKind, Read};
 use std::process::{Child, Command, Stdio};
@@ -17,9 +17,9 @@ use tokio::sync::mpsc;
 #[derive(Debug, Clone)]
 pub struct CaptureConfig {
     pub sample_rate: u32,
-    /// pw-record の --target。None なら既定シンク。
+    /// Optional `pw-record --target` node name (`None` uses the default sink or source).
     pub target: Option<String>,
-    /// true でシンクの monitor を掴む (システム音声)。false ならマイク等の source。
+    /// When `true`, capture from a sink monitor (system audio); when `false`, capture from an input source.
     pub capture_sink: bool,
     pub latency: String,
 }
@@ -37,13 +37,13 @@ impl Default for CaptureConfig {
 
 pub struct CaptureHandle {
     child: Child,
-    /// 読み取りスレッドが動いているか。pw-record が終了すると false になる。
+    /// Tracks whether the reader thread is still active (`false` once `pw-record` exits).
     alive: Arc<AtomicBool>,
 }
 
 impl CaptureHandle {
-    /// まだ PCM を受け取っているか。既定のデバイスが抜かれたり PipeWire が
-    /// 再起動したりすると pw-record は終了する。
+    /// Report whether PCM capture is still active (`pw-record` exits if the device disconnects
+    /// or PipeWire restarts).
     pub fn is_alive(&self) -> bool {
         self.alive.load(Ordering::Relaxed)
     }
@@ -60,7 +60,7 @@ impl Drop for CaptureHandle {
     }
 }
 
-/// pw-record を起動し、PCM16 mono のチャンクを tx へ流す。
+/// Spawn `pw-record` and stream mono PCM16 chunks into `tx`.
 pub fn spawn(cfg: &CaptureConfig, tx: mpsc::UnboundedSender<Vec<i16>>) -> Result<CaptureHandle> {
     let mut cmd = Command::new("pw-record");
     cmd.arg("--rate")
@@ -83,7 +83,7 @@ pub fn spawn(cfg: &CaptureConfig, tx: mpsc::UnboundedSender<Vec<i16>>) -> Result
     cmd.arg("-");
 
     cmd.stdout(Stdio::piped()).stderr(Stdio::null());
-    // 親が落ちても pw-record が残らないようにする。
+    // Ensure pw-record never outlives the parent process.
     let mut child = die_with_parent(&mut cmd)
         .spawn()
         .context("pw-record の起動に失敗した (PipeWire は動いているか)")?;
@@ -93,7 +93,7 @@ pub fn spawn(cfg: &CaptureConfig, tx: mpsc::UnboundedSender<Vec<i16>>) -> Result
         .take()
         .context("pw-record の stdout が取れない")?;
 
-    // 128ms 相当まで一度に読む。read はバッファが埋まるのを待たず、届いた分を返す。
+    // Read up to ~128ms per call; `read` returns as soon as buffered samples arrive.
     let chunk_samples = (cfg.sample_rate as usize / 1000) * 128;
     let alive = Arc::new(AtomicBool::new(true));
     let reader_alive = Arc::clone(&alive);
@@ -106,7 +106,7 @@ pub fn spawn(cfg: &CaptureConfig, tx: mpsc::UnboundedSender<Vec<i16>>) -> Result
                 Ok(n) => {
                     let samples = decode_pcm(&raw[..n], &mut pending);
                     if !samples.is_empty() && tx.send(samples).is_err() {
-                        break; // 受け手が落ちた
+                        break; // Receiver dropped.
                     }
                 }
                 Err(err) if err.kind() == ErrorKind::Interrupted => continue,

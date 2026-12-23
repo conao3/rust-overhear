@@ -6,7 +6,7 @@ use serde::Serialize;
 #[command(
     name = "overhear-server",
     version,
-    about = "システム音声の字幕化 GraphQL サーバ",
+    about = "Localhost GraphQL server that turns system audio into live subtitles",
     subcommand_required = true,
     arg_required_else_help = true
 )]
@@ -19,59 +19,59 @@ pub struct Cli {
 
 #[derive(Subcommand, Debug)]
 pub enum Command {
-    /// GraphQL サーバ
+    /// GraphQL server commands
     #[command(subcommand)]
     Server(ServerCommand),
 }
 
 #[derive(Subcommand, Debug)]
 pub enum ServerCommand {
-    /// サーバを起動し、接続情報を出力して待ち受け続ける
+    /// Start the server, emit startup connection info, and serve requests
     StartServer(StartServerArgs),
 }
 
 #[derive(Args, Debug, Clone)]
 pub struct StartServerArgs {
-    /// 待ち受けポート。省くか 0 なら OS に任せる。
+    /// TCP port on 127.0.0.1 (omit or pass 0 to let the OS assign an ephemeral port).
     #[arg(long, value_name = "INTEGER", value_parser = parse_integer::<u16>)]
     pub port: Option<u16>,
-    /// 認証トークンを要求する (既定)。
+    /// Require bearer token authentication (default).
     #[arg(long, overrides_with = "no_auth")]
     pub auth: bool,
-    /// 認証トークンを要求しない (開発用)。
+    /// Disable bearer token authentication (development only).
     #[arg(long, overrides_with = "auth")]
     pub no_auth: bool,
-    /// GraphiQL を / に出す (開発用)。
+    /// Serve GraphiQL IDE at `/` (development only).
     #[arg(long, overrides_with = "no_graphiql")]
     pub graphiql: bool,
-    /// GraphiQL を出さない (既定)。
+    /// Do not serve GraphiQL IDE at `/` (default).
     #[arg(long, overrides_with = "graphiql")]
     pub no_graphiql: bool,
-    /// 擬似 ASR で動かす。april のモデルが無くても起動できる。
+    /// Run with the deterministic mock ASR engine (no native April model required).
     #[arg(long, overrides_with = "no_mock")]
     pub mock: bool,
-    /// april-asr で動かす (既定)。
+    /// Run with the native `april-asr` engine (default).
     #[arg(long, overrides_with = "mock")]
     pub no_mock: bool,
-    /// two-pass ASR の後段 (whisper.cpp) を使えるようにする (既定)。
+    /// Enable second-pass `whisper.cpp` subtitle refinement (overrides saved setting).
     #[arg(long, overrides_with = "no_whisper")]
     pub whisper: bool,
-    /// two-pass ASR の後段 (whisper.cpp) を使わない。
+    /// Disable second-pass `whisper.cpp` subtitle refinement.
     #[arg(long, overrides_with = "whisper")]
     pub no_whisper: bool,
-    /// whisper-server に渡すスレッド数 (既定 2)。後追いの処理なので控えめにしてある。
+    /// Worker thread count passed to `whisper-server` (default 2).
     #[arg(long, value_name = "INTEGER", value_parser = parse_integer::<usize>)]
     pub whisper_threads: Option<usize>,
-    /// 無音とみなす振幅のしきい値。0 で無音ゲートを切る。
+    /// PCM16 amplitude threshold below which audio is gated as silence (0 disables gating).
     #[arg(long, value_name = "INTEGER", value_parser = parse_integer::<u16>)]
     pub silence_threshold: Option<u16>,
     /// Ring buffer length in seconds (default 600, max 86400).
     #[arg(long, value_name = "INTEGER", value_parser = parse_ring_seconds)]
     pub ring_seconds: Option<usize>,
-    /// 翻訳先の言語。省くと前回 UI で選んだもの、それも無ければ ja。
+    /// Target translation language code (defaults to saved UI setting or `ja`).
     #[arg(long, value_name = "STRING", value_parser = parse_string)]
     pub target_lang: Option<String>,
-    /// 既定の翻訳エンジン。省くと前回 UI で選んだもの、それも無ければ ollama。
+    /// Default translation engine ID (defaults to saved UI setting or `ollama`).
     #[arg(long, value_name = "STRING", value_parser = parse_string)]
     pub translator: Option<String>,
 }

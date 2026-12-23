@@ -45,7 +45,9 @@ export function VocabList({
 
   const selectedIds = resolveSelectedVocabIds(items, selected);
   const effectiveTotal =
-    totalCount !== undefined ? Math.max(totalCount, items.length) : items.length;
+    totalCount !== undefined
+      ? Math.max(totalCount, items.length)
+      : items.length;
   const remaining = Math.max(0, effectiveTotal - items.length);
 
   return (

@@ -1,6 +1,7 @@
-//! 翻訳しないストラテジー。
+//! No-op translation strategy (`none`).
 //!
-//! 「原文だけ見たい」を分岐ではなく実装の 1 つとして吸収する。
+//! Models source-only subtitle viewing as a standard [`Translator`] implementation
+//! rather than special-case branching across the pipeline.
 
 use async_trait::async_trait;
 

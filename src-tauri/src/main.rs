@@ -1,4 +1,4 @@
-// Windows の release ビルドでコンソールを出さない
+// Hide the console subsystem window in Windows release builds.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 fn main() {

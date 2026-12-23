@@ -127,7 +127,10 @@ export function CaptionWindow() {
           {current ? (
             <>
               <p className="w-full text-2xl leading-snug font-medium">
-                <SegmentWords segment={current} onPinChange={handleCurrentPin} />
+                <SegmentWords
+                  segment={current}
+                  onPinChange={handleCurrentPin}
+                />
               </p>
               {translation ? (
                 <p className="max-w-full truncate text-base text-ink-muted">

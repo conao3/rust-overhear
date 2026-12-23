@@ -1,9 +1,9 @@
 /**
- * 字幕バーのエントリ。
+ * Entry point for the caption overlay window.
  *
- * スタジオとは別の HTML にしてある。`?window=caption` のような
- * クエリでの振り分けは vite の dev サーバでは通るが、配布ビルドの
- * アセット解決では失敗する (パスとして扱われる)。
+ * Uses a dedicated HTML page (`caption.html`) separate from Studio because query-string
+ * routing such as `?window=caption` works under Vite dev server but breaks packaged
+ * static asset path resolution.
  */
 import { ApolloProvider } from "@apollo/client/react";
 import React from "react";

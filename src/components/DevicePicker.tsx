@@ -1,8 +1,8 @@
 /**
- * どこの音を拾うかの選択。
+ * Audio capture device selector.
  *
- * 再生側 (SINK) を選べばその monitor を、録音側 (SOURCE) を選べば
- * そのまま拾う。既定に戻す選択肢を先頭に置く。
+ * Selecting an output `SINK` captures its monitor stream (system audio), while selecting
+ * an input `SOURCE` captures it directly; the default sink option sits at the top.
  */
 import {
   Button,

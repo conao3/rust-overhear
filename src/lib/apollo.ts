@@ -1,9 +1,9 @@
 /**
- * Apollo Client の配線。
+ * Apollo Client link and cache wiring.
  *
- * subscription は graphql-ws で WebSocket、それ以外は HTTP。
- * Segment を id で正規化しておくことで、ASR の interim → final の
- * 差し替えが「同じ id の更新」としてキャッシュに入る。
+ * Routes subscriptions over `graphql-ws` WebSocket and queries/mutations over HTTP.
+ * Normalizing `Segment` by `id` lets interim -> final ASR updates replace entries
+ * seamlessly in place.
  */
 import { ApolloClient, InMemoryCache, split } from "@apollo/client";
 import { HttpLink } from "@apollo/client/link/http";
@@ -21,7 +21,7 @@ const httpLink = new HttpLink({
 const wsLink = new GraphQLWsLink(
   createClient({
     url: endpoint.websocket,
-    // トークンは connectionParams で渡す (ヘッダを付けられないため)。
+    // Pass the auth token via `connectionParams` because browser WebSockets cannot set custom headers.
     connectionParams: () => (endpoint.token ? { token: endpoint.token } : {}),
     retryAttempts: Infinity,
   }),
