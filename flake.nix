@@ -29,21 +29,18 @@
           overlay =
             final: prev:
             let
-              overhearNodejs = prev.nodejs_latest;
-              overhearPnpm = prev.pnpm.override { nodejs-slim = prev.nodejs-slim_latest; };
+              overhearNodejs = prev.nodejs_24;
+              overhearPnpm = prev.pnpm.override { nodejs-slim = prev.nodejs-slim_24; };
               rustToolchain = prev.rust-bin.fromRustupToolchainFile ./rust-toolchain.toml;
 
-              # april-asr の学習済みモデル。livecaptions の overlay
-              # (nixos-configuration) と同じ URL / hash を使うため、既に store に
-              # あるものが再利用され再ダウンロードは発生しない。
+              # Pretrained april-asr acoustic/language model. Shares the exact URL and hash
+              # with nixpkgs livecaptions overlays so existing Nix store entries are reused.
               april-model = final.fetchurl {
                 url = "https://april.sapples.net/april-english-dev-01110_en.april";
                 hash = "sha256-d+uV0PpPdwijfoaMImUwHubELcsl5jymPuo9nLrbwfM=";
               };
 
-              # two-pass ASR の後段。april の即時出力を、句読点つきの
-              # 確定文へ差し替えるために使う。
-              # 英和辞書 (パブリックドメイン)。
+              # Public-domain English-Japanese dictionary (ejdict-hand).
               ejdict = final.fetchzip {
                 name = "ejdic-hand";
                 stripRoot = false;
@@ -63,6 +60,7 @@
                 hash = "sha256-9H/vsRgkuG2FVsYy9bcUODl6useWd7YHBwzQvcuawhI=";
               };
 
+              # Second-pass whisper.cpp model used to refine finalized april-asr segments with punctuation.
               whisper-model = final.fetchurl {
                 name = "ggml-base.en.bin";
                 url = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.en.bin";
@@ -90,8 +88,7 @@
             ];
           };
 
-          # libaprilasr.so は nixpkgs の livecaptions の出力に同梱されている。
-          # april-asr 単体のパッケージは nixpkgs に無いため、これを直接リンクする。
+          # libaprilasr.so is bundled inside nixpkgs livecaptions; link against its lib directory directly.
           aprilLibDir = "${pkgs.livecaptions}/lib";
 
           desktopItem = pkgs.makeDesktopItem {
@@ -117,11 +114,12 @@
               rustToolchain
               overhearNodejs
               overhearPnpm
+              prettier
               pkg-config
-              pipewire # pw-record (音声キャプチャ)
+              pipewire # pw-record (system audio capture)
               sqlite
               wordnet
-              whisper-cpp # whisper-server (two-pass ASR の後段)
+              whisper-cpp # whisper-server (second-pass ASR refinement)
             ];
 
             buildInputs = with pkgs; [
@@ -138,21 +136,19 @@
               gst_all_1.gst-plugins-good
               gst_all_1.gst-plugins-bad
               librsvg
-              libayatana-appindicator # トレイアイコン (dlopen される)
+              libayatana-appindicator # tray icon (loaded via dlopen)
             ];
 
             env = {
               APRIL_LIB_DIR = aprilLibDir;
-              # WordNet 3.0 の dict ファイル (英英辞書)。nixpkgs に入っているため
-              # 追加のダウンロードは要らない。
+              # WordNet 3.0 dictionary data provided directly by nixpkgs.
               WORDNET_DICT_DIR = "${pkgs.wordnet}/dict";
               WORDNET_JA_PATH = "${pkgs.wordnet-ja}";
               WHISPER_MODEL_PATH = "${pkgs.whisper-model}";
               EJDICT_PATH = "${pkgs.ejdict}/ejdict-hand-utf8.txt";
               IPA_US_PATH = "${pkgs.ipa-us}";
               APRIL_MODEL_PATH = "${pkgs.april-model}";
-              # libaprilasr.so と libayatana-appindicator は dlopen されるので
-              # 実行時の検索パスに載せる。
+              # Expose libaprilasr.so and libayatana-appindicator for runtime dynamic loading.
               LD_LIBRARY_PATH = "${aprilLibDir}:${pkgs.libayatana-appindicator}/lib";
             };
 

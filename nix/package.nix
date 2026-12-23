@@ -36,7 +36,7 @@ let
       ../index.html
       ../caption.html
       ../src
-      ../scripts
+      (lib.fileset.fileFilter (file: lib.hasPrefix "test-" file.name && file.hasExt "mjs") ../scripts)
     ]
   );
   frontend = pkgs.stdenvNoCC.mkDerivation (finalAttrs: {
@@ -108,10 +108,20 @@ let
       buildPhaseCargoCommand = "cargoWithProfile build ${commonArgs.cargoExtraArgs}";
     }
   );
-  unwrappedPackage = craneLib.buildPackage (
+  playbackPluginPath = lib.makeSearchPath "lib/gstreamer-1.0" (
+    with pkgs.gst_all_1;
+    [
+      gstreamer.out
+      gst-plugins-base
+      gst-plugins-good
+      gst-plugins-bad
+    ]
+  );
+  package = craneLib.buildPackage (
     commonArgs
     // {
       inherit cargoArtifacts;
+      dontWrapGApps = true;
       preBuild = ''
         cp -r ${frontend} dist
       '';
@@ -124,28 +134,38 @@ let
         export IPA_US_PATH="${pkgs.ipa-us}"
       '';
       postInstall = ''
-        for bin in overhear overhear-server; do
-          wrapProgram $out/bin/$bin \
-            --argv0 "$bin" \
-            --set APRIL_MODEL_PATH "${pkgs.april-model}" \
-            --set WHISPER_MODEL_PATH "${pkgs.whisper-model}" \
-            --set WORDNET_DICT_DIR "${pkgs.wordnet}/dict" \
-            --set WORDNET_JA_PATH "${pkgs.wordnet-ja}" \
-            --set EJDICT_PATH "${pkgs.ejdict}/ejdict-hand-utf8.txt" \
-            --set IPA_US_PATH "${pkgs.ipa-us}" \
-            --set OVERHEAR_AUTOSTART_EXEC overhear \
-            --set-default WEBKIT_DISABLE_DMABUF_RENDERER 1 \
-            --prefix LD_LIBRARY_PATH : "${pkgs.libayatana-appindicator}/lib" \
-            --prefix PATH : "${
-              lib.makeBinPath [
-                pkgs.pipewire
-                pkgs.whisper-cpp
-              ]
-            }"
-        done
         install -Dm644 ${../THIRD_PARTY_LICENSES.txt} $out/share/licenses/overhear/THIRD_PARTY_LICENSES.txt
         install -Dm644 src-tauri/icons/128x128.png $out/share/icons/hicolor/128x128/apps/overhear.png
         install -Dm644 ${desktopItem}/share/applications/overhear.desktop $out/share/applications/overhear.desktop
+        export GST_PLUGIN_SYSTEM_PATH_1_0="${playbackPluginPath}"
+        export GST_PLUGIN_PATH_1_0=
+        export GST_REGISTRY_1_0="$TMPDIR/gstreamer-registry.bin"
+        for element in typefind queue fakesink appsink autoaudiosink pulsesink wavparse audioconvert audioresample decodebin playbin fakevideosink webvttenc; do
+          ${lib.getBin pkgs.gst_all_1.gstreamer}/bin/gst-inspect-1.0 "$element" > /dev/null
+          echo "GStreamer playback element: $element"
+        done
+      '';
+      postFixup = ''
+        wrapGApp $out/bin/overhear \
+          --argv0 overhear \
+          --set OVERHEAR_AUTOSTART_EXEC overhear \
+          --set-default WEBKIT_DISABLE_DMABUF_RENDERER 1 \
+          --prefix LD_LIBRARY_PATH : "${pkgs.libayatana-appindicator}/lib" \
+          --prefix GST_PLUGIN_SYSTEM_PATH_1_0 : "${playbackPluginPath}"
+        wrapProgram $out/bin/overhear-server \
+          --argv0 overhear-server \
+          --set APRIL_MODEL_PATH "${pkgs.april-model}" \
+          --set WHISPER_MODEL_PATH "${pkgs.whisper-model}" \
+          --set WORDNET_DICT_DIR "${pkgs.wordnet}/dict" \
+          --set WORDNET_JA_PATH "${pkgs.wordnet-ja}" \
+          --set EJDICT_PATH "${pkgs.ejdict}/ejdict-hand-utf8.txt" \
+          --set IPA_US_PATH "${pkgs.ipa-us}" \
+          --prefix PATH : "${
+            lib.makeBinPath [
+              pkgs.pipewire
+              pkgs.whisper-cpp
+            ]
+          }"
       '';
       passthru = { inherit cargoArtifacts frontend; };
       meta = {
@@ -157,33 +177,6 @@ let
       };
     }
   );
-  playbackPluginPath = lib.makeSearchPath "lib/gstreamer-1.0" (
-    with pkgs.gst_all_1;
-    [
-      gstreamer.out
-      gst-plugins-base
-      gst-plugins-good
-      gst-plugins-bad
-    ]
-  );
-  package = pkgs.symlinkJoin {
-    inherit (unwrappedPackage) name meta;
-    paths = [ unwrappedPackage ];
-    nativeBuildInputs = [ pkgs.makeWrapper ];
-    postBuild = ''
-      wrapProgram $out/bin/overhear \
-        --prefix GST_PLUGIN_SYSTEM_PATH_1_0 : "${playbackPluginPath}"
-      export GST_PLUGIN_SYSTEM_PATH_1_0="${playbackPluginPath}"
-      export GST_PLUGIN_PATH_1_0=
-      export GST_REGISTRY_1_0="$TMPDIR/gstreamer-registry.bin"
-      for element in typefind queue fakesink appsink autoaudiosink pulsesink wavparse audioconvert audioresample decodebin playbin fakevideosink webvttenc; do
-        ${lib.getBin pkgs.gst_all_1.gstreamer}/bin/gst-inspect-1.0 "$element" > /dev/null
-        echo "GStreamer playback element: $element"
-      done
-    '';
-    passthru = { inherit (unwrappedPackage) cargoArtifacts frontend; };
-  };
-
 in
 {
   default = package;

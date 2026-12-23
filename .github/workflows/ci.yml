@@ -35,18 +35,9 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libayatana-appindicator3-dev libdbus-1-dev librsvg2-dev libssl-dev libwebkit2gtk-4.1-dev libxdo-dev pkg-config
+      - name: Install Prettier
+        run: npm install -g prettier@3.10.1
       - name: Install frontend dependencies
         run: pnpm install --frozen-lockfile
-      - name: Test frontend
-        run: pnpm test
-      - name: Type-check and build frontend
-        run: pnpm build
-      - name: Check Rust formatting
-        run: cargo fmt --all --check
-      # Keep CI independent of the optional native April ASR library and models.
-      - name: Lint Rust
-        run: cargo clippy --locked --workspace --all-targets --no-default-features --features overhear/custom-protocol -- -D warnings
-      - name: Test Rust
-        run: cargo test --locked --workspace --all-targets --no-default-features --features overhear/custom-protocol
-      - name: Build Rust
-        run: cargo build --locked --workspace --no-default-features --features overhear/custom-protocol
+      - name: Run CI checks
+        run: make ci

@@ -26,3 +26,7 @@ Prints the listening URL on startup. Use `--port 0` to bind an ephemeral port. P
 ## Build Cache Benchmark
 
 Run `python3 scripts/benchmark-build.py` to verify Nix cache boundaries. Pass `--build` to measure incremental rebuild times and `--output-dir <path>` to choose where logs are stored.
+
+## April ASR Stub Library
+
+`sh scripts/build-april-stub.sh <output-dir>` compiles a minimal stub `libaprilasr.so` used by `make ci` to lint default-feature FFI code when the native April ASR runtime library is unavailable.

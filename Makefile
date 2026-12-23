@@ -1,3 +1,5 @@
+PRETTIER_FILES := "src/**/*.{ts,tsx,css}" "scripts/**/*.mjs" "package.json" "tsconfig*.json" "vite.config.ts" "index.html" "caption.html" "README.md" "AGENTS.md" "scripts/README.md" ".github/workflows/*.yml"
+
 .PHONY: install
 install:
 	pnpm install
@@ -36,8 +38,18 @@ clean:
 
 .PHONY: ci
 ci:
-	cargo fmt --all --check
-	cargo clippy --locked --workspace --all-targets --no-default-features --features overhear/custom-protocol -- -D warnings
-	CARGO_BUILD_JOBS=2 cargo test --locked --workspace --all-targets --no-default-features --features overhear/custom-protocol -- --test-threads=2
-	pnpm exec tsc --noEmit
+	prettier --check $(PRETTIER_FILES)
 	pnpm test
+	pnpm build
+	cargo fmt --all --check
+	@if [ -n "$${APRIL_LIB_DIR:-}" ] && [ -f "$$APRIL_LIB_DIR/libaprilasr.so" ]; then \
+		CARGO_BUILD_JOBS=2 cargo clippy --locked --workspace --all-targets --features overhear/custom-protocol -- -D warnings; \
+	else \
+		stub_dir="$$(mktemp -d)"; \
+		trap 'rm -rf "$$stub_dir"' EXIT; \
+		sh scripts/build-april-stub.sh "$$stub_dir"; \
+		APRIL_LIB_DIR="$$stub_dir" CARGO_BUILD_JOBS=2 cargo clippy --locked --workspace --all-targets --features overhear/custom-protocol -- -D warnings; \
+	fi
+	CARGO_BUILD_JOBS=2 cargo clippy --locked --workspace --all-targets --no-default-features --features overhear/custom-protocol -- -D warnings
+	CARGO_BUILD_JOBS=2 cargo test --locked --workspace --all-targets --no-default-features --features overhear/custom-protocol -- --test-threads=2
+	CARGO_BUILD_JOBS=2 cargo build --locked --workspace --no-default-features --features overhear/custom-protocol
