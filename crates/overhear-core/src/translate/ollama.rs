@@ -1,6 +1,7 @@
-//! ローカルの Ollama による翻訳。**既定のストラテジー**。
+//! Local translation via Ollama (default translation strategy).
 //!
-//! ビデオ会議の音声まで拾う設計であるため、既定で外部へ送らない。
+//! Keeps subtitle text completely local by default so system and meeting audio
+//! never leaves the host unless the user explicitly chooses a cloud engine.
 
 use std::time::Duration;
 
@@ -15,7 +16,7 @@ use super::{
 
 const DEFAULT_ENDPOINT: &str = "http://127.0.0.1:11434";
 const DEFAULT_MODEL: &str = "qwen3:8b";
-/// 常駐アプリなので、発話の合間にモデルが降ろされないよう長めに持たせる。
+/// Keep loaded weights resident across natural pauses in long-running sessions.
 const DEFAULT_KEEP_ALIVE: &str = "30m";
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 const TAGS_TIMEOUT: Duration = Duration::from_secs(5);
@@ -28,11 +29,13 @@ fn model_matches(installed: &str, requested: &str) -> bool {
 
 pub struct OllamaTranslator {
     endpoint: String,
-    /// 設定から実行中に切り替えられる。
+    /// Active Ollama model tag, mutable at runtime from Settings.
     model: std::sync::RwLock<String>,
     keep_alive: String,
-    /// 推論スレッド数。None なら Ollama の判断に任せる。
+    /// Optional inference thread cap (`None` lets Ollama choose automatically).
     num_thread: Option<u32>,
+    tags_timeout: Duration,
+    generate_timeout: Duration,
     client: reqwest::Client,
 }
 
@@ -70,6 +73,8 @@ impl OllamaTranslator {
             keep_alive: std::env::var("OVERHEAR_OLLAMA_KEEP_ALIVE")
                 .unwrap_or_else(|_| DEFAULT_KEEP_ALIVE.to_string()),
             num_thread,
+            tags_timeout: TAGS_TIMEOUT,
+            generate_timeout: GENERATE_TIMEOUT,
             client: reqwest::Client::builder()
                 .connect_timeout(CONNECT_TIMEOUT)
                 .build()
@@ -77,11 +82,22 @@ impl OllamaTranslator {
         })
     }
 
-    /// 原文を先に、指示を後に置く。
-    ///
-    /// qwen3 のテンプレートは `think: false` のときユーザー発話の末尾に
-    /// ` /no_think` を足す。原文で終わるプロンプトだとそれを原文の一部として
-    /// 訳に混ぜてくる。
+    #[cfg(test)]
+    fn with_endpoint_and_timeout(endpoint: String, timeout: Duration) -> Self {
+        Self {
+            endpoint,
+            model: std::sync::RwLock::new(DEFAULT_MODEL.to_string()),
+            keep_alive: DEFAULT_KEEP_ALIVE.to_string(),
+            num_thread: None,
+            tags_timeout: timeout,
+            generate_timeout: timeout,
+            client: reqwest::Client::builder()
+                .connect_timeout(timeout)
+                .build()
+                .unwrap(),
+        }
+    }
+
     pub fn model(&self) -> String {
         self.model.read().map(|m| m.clone()).unwrap_or_default()
     }
@@ -95,12 +111,12 @@ impl OllamaTranslator {
         Ok(())
     }
 
-    /// pull 済みのモデル名。
+    /// Query installed Ollama model tags from `/api/tags`.
     pub async fn installed_models(&self) -> anyhow::Result<Vec<String>> {
         let tags: TagsResponse = self
             .client
             .get(format!("{}/api/tags", self.endpoint))
-            .timeout(TAGS_TIMEOUT)
+            .timeout(self.tags_timeout)
             .send()
             .await
             .map_err(|e| anyhow::anyhow!(e.without_url().to_string()))
@@ -113,6 +129,8 @@ impl OllamaTranslator {
         Ok(tags.models.into_iter().map(|m| m.name).collect())
     }
 
+    /// Place source text first and instructions last so `qwen3` `think: false`
+    /// templates appending ` /no_think` at the end do not bleed into the source text.
     fn prompt(text: &str, target_lang: &str) -> String {
         format!(
             "Text:\n{}\n\nTranslate the text above into {}. Output only the translation, \
@@ -138,7 +156,7 @@ impl OllamaTranslator {
         let resp = self
             .client
             .post(format!("{}/api/generate", self.endpoint))
-            .timeout(GENERATE_TIMEOUT)
+            .timeout(self.generate_timeout)
             .json(&body)
             .send()
             .await
@@ -187,7 +205,7 @@ impl Translator for OllamaTranslator {
             .await
     }
 
-    /// モデルをメモリへ載せる。CPU 推論では初回だけ読み込みで数秒余計にかかる。
+    /// Preload model weights into memory so the first user-visible translation avoids cold-load latency.
     async fn warm_up(&self) -> Result<(), TranslateError> {
         self.generate(&Self::prompt("Hello.", "ja"))
             .await
@@ -217,24 +235,33 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn client_timeout_triggers_on_stalled_server() {
+    async fn ollama_translator_times_out_on_stalled_server() {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         let _server = tokio::spawn(async move {
-            let (_stream, _) = listener.accept().await.unwrap();
-            tokio::time::sleep(Duration::from_secs(2)).await;
+            loop {
+                let Ok((_stream, _)) = listener.accept().await else {
+                    break;
+                };
+                tokio::time::sleep(Duration::from_secs(2)).await;
+            }
         });
 
-        let client = reqwest::Client::builder()
-            .connect_timeout(Duration::from_millis(200))
-            .timeout(Duration::from_millis(150))
-            .build()
-            .unwrap();
-        let err = client
-            .get(format!("http://{addr}/api/tags"))
-            .send()
+        let translator = OllamaTranslator::with_endpoint_and_timeout(
+            format!("http://{addr}"),
+            Duration::from_millis(120),
+        );
+        let started = std::time::Instant::now();
+        assert!(translator.installed_models().await.is_err());
+        let err = translator
+            .translate(&TranslateRequest {
+                text: "Hello".into(),
+                source_lang: Some("en".into()),
+                target_lang: "ja".into(),
+            })
             .await
             .unwrap_err();
-        assert!(err.is_timeout());
+        assert!(matches!(err, TranslateError::Unavailable(_)));
+        assert!(started.elapsed() < Duration::from_secs(2));
     }
 }

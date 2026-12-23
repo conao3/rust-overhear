@@ -1027,6 +1027,9 @@ fn feed_pieces(
     counters: &mut FeedCounters,
     clock: &mut ClockMap,
 ) -> Result<()> {
+    if pieces.is_empty() {
+        return Ok(());
+    }
     clock.record(counters.fed, skipped + counters.dropped);
     for piece in pieces {
         match recognizer.feed(&piece)? {

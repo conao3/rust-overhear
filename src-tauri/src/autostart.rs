@@ -66,6 +66,7 @@ fn quote_exec_arg(arg: &str) -> Result<String> {
                     | '('
                     | ')'
                     | '`'
+                    | '%'
             )
         });
     if !needs_quotes {
@@ -116,8 +117,7 @@ fn entry(exec: &str) -> Result<String> {
 }
 
 pub fn enable(dir: &Path, exec: &str) -> Result<()> {
-    std::fs::create_dir_all(dir)
-        .with_context(|| format!("failed to create {}", dir.display()))?;
+    std::fs::create_dir_all(dir).with_context(|| format!("failed to create {}", dir.display()))?;
     let path = dir.join(FILE_NAME);
     let content = entry(exec)?;
     atomic_write(&path, &content)
@@ -185,6 +185,8 @@ mod tests {
     fn quotes_paths_with_spaces_and_special_chars() {
         let entry = entry("/opt/my apps/overhear$1").unwrap();
         assert!(entry.contains("\nExec=\"/opt/my apps/overhear\\$1\" app start-app --autostart\n"));
+        let pct = super::entry("/opt/overhear%20bin").unwrap();
+        assert!(pct.contains("\nExec=\"/opt/overhear%%20bin\" app start-app --autostart\n"));
         assert!(quote_exec_arg("/opt/bad\nline").is_err());
     }
 

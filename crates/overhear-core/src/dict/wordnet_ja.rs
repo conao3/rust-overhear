@@ -162,18 +162,49 @@ mod tests {
         }
     }
 
+    fn require_bundled_dicts_from(flag: Option<&str>) -> bool {
+        flag == Some("1")
+    }
+
+    fn require_bundled_dicts() -> bool {
+        require_bundled_dicts_from(
+            std::env::var("OVERHEAR_REQUIRE_BUNDLED_DICTS")
+                .ok()
+                .as_deref(),
+        )
+    }
+
+    #[test]
+    fn require_bundled_dicts_flag_matches_exact_one() {
+        assert!(require_bundled_dicts_from(Some("1")));
+        assert!(!require_bundled_dicts_from(Some("0")));
+        assert!(!require_bundled_dicts_from(None));
+    }
+
     #[test]
     fn bundled_dictionaries_translate_medical_terms_and_keep_ejdict_priority() {
-        if std::env::var_os("WORDNET_JA_PATH").is_none() {
-            return;
-        }
-        let english = Arc::new(WordNet::from_env().unwrap());
-        let japanese = JapaneseWordNet::from_env(english.clone()).unwrap();
-        let registry = DictionaryRegistry::new(vec![
-            Arc::new(EjDict::from_env().unwrap()),
-            Arc::new(japanese),
-            english,
-        ]);
+        let english = match WordNet::from_env() {
+            Ok(wn) => Arc::new(wn),
+            Err(err) if require_bundled_dicts() => {
+                panic!("OVERHEAR_REQUIRE_BUNDLED_DICTS=1 but WORDNET_DICT_DIR failed: {err}")
+            }
+            Err(_) => return,
+        };
+        let japanese = match JapaneseWordNet::from_env(english.clone()) {
+            Ok(dict) => dict,
+            Err(err) if require_bundled_dicts() => {
+                panic!("OVERHEAR_REQUIRE_BUNDLED_DICTS=1 but WORDNET_JA_PATH failed: {err}")
+            }
+            Err(_) => return,
+        };
+        let ej = match EjDict::from_env() {
+            Ok(dict) => Arc::new(dict),
+            Err(err) if require_bundled_dicts() => {
+                panic!("OVERHEAR_REQUIRE_BUNDLED_DICTS=1 but EJDICT_PATH failed: {err}")
+            }
+            Err(_) => return,
+        };
+        let registry = DictionaryRegistry::new(vec![ej.clone(), Arc::new(japanese), english]);
         for (word, expected) in [
             ("defibrillation", "電気的除細動"),
             ("defibrillator", "除細動機"),
@@ -183,7 +214,7 @@ mod tests {
             assert_eq!(ruby.text.as_deref(), Some(expected), "{word}");
             assert_eq!(ruby.rank, 10001);
         }
-        let ejdict = DictionaryRegistry::new(vec![Arc::new(EjDict::from_env().unwrap())]);
+        let ejdict = DictionaryRegistry::new(vec![ej]);
         for word in ["hear", "dog", "sceptical"] {
             assert_eq!(
                 registry.ruby.lookup(&registry, word).unwrap().text,

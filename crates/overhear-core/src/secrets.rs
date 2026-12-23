@@ -1,23 +1,23 @@
-//! 翻訳 API のキーの保存先。
+//! Translation API key storage backed by the OS Secret Service keyring.
 //!
-//! Secret Service (gnome-keyring 等) に `overhear` のサービス名で置く。
-//! 起動時に読み込んで持っておき、翻訳のたびに D-Bus を叩かない。
+//! Stores credentials under service name `overhear` (for example in `gnome-keyring`),
+//! caching loaded keys in memory at startup to avoid repeated D-Bus round-trips.
 
 use std::collections::HashMap;
-use std::sync::RwLock;
+use std::sync::{Mutex, RwLock};
 
 use anyhow::{Context, Result};
 
 const SERVICE: &str = "overhear";
 
-/// キーの実体の置き場所。テストではメモリに差し替える。
+/// Pluggable secret storage backend; tests use [`MemoryBackend`].
 pub trait KeyBackend: Send + Sync {
     fn get(&self, account: &str) -> Result<Option<String>>;
     fn set(&self, account: &str, key: &str) -> Result<()>;
     fn delete(&self, account: &str) -> Result<()>;
 }
 
-/// Secret Service。
+/// OS Secret Service backend via `keyring`.
 pub struct KeyringBackend;
 
 impl KeyBackend for KeyringBackend {
@@ -44,13 +44,44 @@ impl KeyBackend for KeyringBackend {
     }
 }
 
+/// Ephemeral in-memory [`KeyBackend`] for tests and headless environments.
+#[derive(Default)]
+pub struct MemoryBackend(pub Mutex<HashMap<String, String>>);
+
+impl KeyBackend for MemoryBackend {
+    fn get(&self, account: &str) -> Result<Option<String>> {
+        Ok(self
+            .0
+            .lock()
+            .map_err(|_| anyhow::anyhow!("lock poisoned"))?
+            .get(account)
+            .cloned())
+    }
+
+    fn set(&self, account: &str, key: &str) -> Result<()> {
+        self.0
+            .lock()
+            .map_err(|_| anyhow::anyhow!("lock poisoned"))?
+            .insert(account.into(), key.into());
+        Ok(())
+    }
+
+    fn delete(&self, account: &str) -> Result<()> {
+        self.0
+            .lock()
+            .map_err(|_| anyhow::anyhow!("lock poisoned"))?
+            .remove(account);
+        Ok(())
+    }
+}
+
 pub struct ApiKeys {
     backend: Box<dyn KeyBackend>,
     cache: RwLock<HashMap<String, String>>,
 }
 
 impl ApiKeys {
-    /// `accounts` のキーを読み込んでおく。
+    /// Preload keys for `accounts` into the in-memory cache.
     pub fn load(backend: Box<dyn KeyBackend>, accounts: &[&str]) -> Result<Self> {
         let mut cache = HashMap::new();
         for account in accounts {
@@ -68,7 +99,7 @@ impl ApiKeys {
         self.cache.read().ok()?.get(account).cloned()
     }
 
-    /// キーを保存する。`None` か空文字で消す。
+    /// Store or delete (`None` or blank string) an API key.
     pub fn set(&self, account: &str, key: Option<&str>) -> Result<()> {
         let key = key.map(str::trim).filter(|k| !k.is_empty());
         match key {
@@ -89,25 +120,8 @@ impl ApiKeys {
 
 #[cfg(test)]
 pub(crate) mod tests {
+    pub use super::MemoryBackend;
     use super::*;
-    use std::sync::Mutex;
-
-    #[derive(Default)]
-    pub struct MemoryBackend(pub Mutex<HashMap<String, String>>);
-
-    impl KeyBackend for MemoryBackend {
-        fn get(&self, account: &str) -> Result<Option<String>> {
-            Ok(self.0.lock().unwrap().get(account).cloned())
-        }
-        fn set(&self, account: &str, key: &str) -> Result<()> {
-            self.0.lock().unwrap().insert(account.into(), key.into());
-            Ok(())
-        }
-        fn delete(&self, account: &str) -> Result<()> {
-            self.0.lock().unwrap().remove(account);
-            Ok(())
-        }
-    }
 
     #[test]
     fn loads_sets_and_deletes() {

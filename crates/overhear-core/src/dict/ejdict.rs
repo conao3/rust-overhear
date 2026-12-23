@@ -1,11 +1,11 @@
-//! ejdict-hand による英和辞書。
+//! English-Japanese dictionary backed by `ejdict-hand`.
 //!
-//! パブリックドメインのタブ区切りテキスト (`見出し<TAB>語義 / 語義 / …`)
-//! をそのまま読む。4.5 万見出しで 4MB 程度なので、起動時に全部メモリへ
-//! 載せてしまう。flake の devShell が `EJDICT_PATH` で指す。
+//! Loads the public-domain tab-separated file (`headword<TAB>sense / sense / ...`)
+//! completely into memory at startup (~45k headwords, ~4 MB) from `EJDICT_PATH`.
 //!
-//! 品詞情報は持たないため `DictEntry::pos` は None。活用の解決も
-//! 裏付けが無いので、候補を出して辞書に存在するものだけを採る。
+//! Because `ejdict-hand` carries no part-of-speech metadata, `DictEntry::pos` is
+//! `None`, and inflected surface tokens are resolved against candidate base forms
+//! present in the loaded headword map.
 
 use std::collections::{HashMap, HashSet};
 use std::fs::File;
@@ -18,7 +18,7 @@ use super::{
     DictEntry, DictSense, Dictionary, inflection_candidates, is_japanese, normalize_surface,
 };
 
-/// 語義の区切り。
+/// Sense delimiter inside an `ejdict-hand` definition line.
 const SENSE_SEPARATOR: &str = " / ";
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -108,7 +108,7 @@ impl EjDict {
                 synonyms: Vec::new(),
                 examples: Vec::new(),
             });
-            if let Some(reference) = definition.strip_prefix('=') {
+            if let Some(reference) = without_leading_annotations(definition).strip_prefix('=') {
                 let target = reference.trim().to_lowercase();
                 if visited.insert(target.clone()) {
                     if let Some(senses) = self.entries.get(&target) {
@@ -137,8 +137,24 @@ fn spellings(headword: &str) -> Vec<&str> {
         .collect()
 }
 
+fn without_leading_annotations(mut text: &str) -> &str {
+    loop {
+        text = text.trim_start();
+        let close = match text.chars().next() {
+            Some('《') => '》',
+            Some('〈') => '〉',
+            Some('【') => '】',
+            _ => return text,
+        };
+        let Some(end) = text.find(close) else {
+            return text;
+        };
+        text = &text[end + close.len_utf8()..];
+    }
+}
+
 fn refers_to(sense: &str, word: &str) -> bool {
-    sense
+    without_leading_annotations(sense)
         .strip_prefix('=')
         .map(|reference| reference.trim_start().to_lowercase())
         .and_then(|reference| reference.strip_prefix(word).map(str::to_owned))
@@ -154,8 +170,9 @@ fn rank(spellings: &[&str], meaning: &str) -> Rank {
     let abbreviated = spellings
         .iter()
         .any(|word| capitalized(word) && !word.contains(char::is_lowercase));
+    let body = without_leading_annotations(meaning);
     let expanded =
-        spellings.iter().any(capitalized) && meaning.starts_with(|c: char| c.is_ascii_alphabetic());
+        spellings.iter().any(capitalized) && body.starts_with(|c: char| c.is_ascii_alphabetic());
     if abbreviated || expanded {
         Rank::Abbreviation
     } else if has_emphasized_translation(meaning) {
@@ -166,12 +183,12 @@ fn rank(spellings: &[&str], meaning: &str) -> Rank {
 }
 
 fn has_emphasized_translation(meaning: &str) -> bool {
-    let mut depth = 0;
+    let mut depth: usize = 0;
     let mut emphasized = false;
     for c in meaning.chars() {
         match c {
-            '《' | '〈' | '(' | '（' | '[' | '［' => depth += 1,
-            '》' | '〉' | ')' | '）' | ']' | '］' => depth -= 1,
+            '《' | '〈' | '【' | '(' | '（' | '[' | '［' => depth += 1,
+            '》' | '〉' | '】' | ')' | '）' | ']' | '］' => depth = depth.saturating_sub(1),
             '『' => emphasized = true,
             '』' => emphasized = false,
             _ if emphasized && depth == 0 && is_japanese(c) => return true,
@@ -196,8 +213,8 @@ impl Dictionary for EjDict {
             return Vec::new();
         }
 
-        // 候補の先頭 (表層形そのもの) が引ければそれを優先し、
-        // 無ければ活用を解いた候補を順に試す。最初に当たった 1 件だけ返す。
+        // Prefer an exact surface match first, falling back through de-inflected
+        // candidates in order and returning the first hit.
         for candidate in inflection_candidates(&cleaned) {
             if self.entries.contains_key(&candidate) {
                 return vec![DictEntry {
@@ -268,7 +285,7 @@ mod tests {
         let Some(d) = dict() else { return };
         assert_eq!(d.lookup("dogs")[0].lemma, "dog");
         assert_eq!(d.lookup("studies")[0].lemma, "study");
-        // 字幕のトークンは句読点つきで来る
+        // Subtitle tokens arrive with trailing punctuation attached.
         assert_eq!(d.lookup("HEARD,")[0].lemma, "heard");
     }
 
@@ -370,7 +387,10 @@ mod tests {
         );
         assert_eq!(definitions(&dictionary, "lab")[0], "実験室(laboratory)");
         assert_eq!(definitions(&dictionary, "am")[0], "be動詞の一人称単数");
-        assert_eq!(definitions(&dictionary, "sat")[0], "sitの過去\u{30fb}過去分詞");
+        assert_eq!(
+            definitions(&dictionary, "sat")[0],
+            "sitの過去\u{30fb}過去分詞"
+        );
         assert_eq!(definitions(&dictionary, "nasa"), ["アメリカ航空宇宙局"]);
     }
 
@@ -442,6 +462,26 @@ mod tests {
         assert_eq!(dictionary.lookup("flavours")[0].lemma, "flavour");
         assert!(dictionary.lookup("salon").is_empty());
         assert!(dictionary.lookup("salon)").is_empty());
+    }
+
+    #[test]
+    fn handles_ejdict_v2_leading_pos_and_ipa_annotations() {
+        let dictionary = read(
+            "Lab\t《固》【lǽb】Labour Party(英国の)労働党\n\
+             lab\t《C》【lǽb】実験室(laboratory)\n\
+             storey,story\t《C》=story (家\\u{30fb}建物の)階,階層 / 《C》(事実に基づいた)『話』,実話\n",
+        );
+        assert_eq!(
+            definitions(&dictionary, "lab")[0],
+            "《C》【lǽb】実験室(laboratory)"
+        );
+        assert_eq!(
+            definitions(&dictionary, "story"),
+            [
+                "《C》(事実に基づいた)『話』,実話",
+                "《C》=story (家\\u{30fb}建物の)階,階層"
+            ]
+        );
     }
 
     #[test]

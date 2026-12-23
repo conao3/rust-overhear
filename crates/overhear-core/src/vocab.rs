@@ -1,8 +1,8 @@
-//! 語彙ストア。
+//! Persistent SQLite vocabulary store.
 //!
-//! 字幕そのものは流れて消える揮発データだが、**保存した語だけは残す**。
-//! 保存時にその文/訳/語義/音声を一緒に焼き付けるので、後から元の
-//! segment やリングバッファが消えていても復元できる。
+//! Live subtitles are ephemeral, whereas explicitly saved vocabulary entries
+//! bake a self-contained snapshot of the sentence, translation, dictionary
+//! gloss, and WAV audio clip onto disk so entries survive history and ring eviction.
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -17,11 +17,11 @@ pub struct VocabItem {
     pub id: i64,
     pub lemma: String,
     pub surface: String,
-    /// 保存した時点の文。元の segment が消えても読める。
+    /// Snapshot of the source sentence at save time.
     pub sentence: String,
     pub translation: Option<String>,
     pub definition: Option<String>,
-    /// 焼き付けた音声 (WAV) の絶対パス。
+    /// Absolute filesystem path to the saved WAV audio clip, if available.
     pub audio_path: Option<String>,
     pub created_at: String,
     pub anki_note_id: Option<i64>,
@@ -54,7 +54,9 @@ impl VocabStore {
             let _ = std::fs::set_permissions(&data_dir, std::fs::Permissions::from_mode(0o700));
             let _ = std::fs::set_permissions(&audio_dir, std::fs::Permissions::from_mode(0o700));
         }
-        let data_dir = data_dir.canonicalize().context("Resolve vocabulary data directory")?;
+        let data_dir = data_dir
+            .canonicalize()
+            .context("Resolve vocabulary data directory")?;
         let db_path = data_dir.join("db.sqlite");
         let conn = Connection::open(&db_path).context("open SQLite database")?;
         #[cfg(unix)]
@@ -270,14 +272,14 @@ mod tests {
         let (store, _dir) = store();
         let saved = store.save(sample("dog")).unwrap();
         assert_eq!(saved.lemma, "dog");
-        // 音声が焼き付けられている
+        // WAV clip is baked to disk.
         let path = saved.audio_path.clone().unwrap();
         assert!(std::path::Path::new(&path).exists());
 
         store.save(sample("cat")).unwrap();
         let list = store.list(10, 0).unwrap();
         assert_eq!(list.len(), 2);
-        // 新しいものが先頭
+        // Returned newest first.
         assert_eq!(list[0].lemma, "cat");
         assert_eq!(store.count().unwrap(), 2);
     }
@@ -288,8 +290,36 @@ mod tests {
         let saved = store.save(sample("dog")).unwrap();
         let path = saved.audio_path.clone().unwrap();
         assert!(store.remove(saved.id).unwrap());
-        assert!(!std::path::Path::new(&path).exists(), "音声が消えていない");
+        assert!(
+            !std::path::Path::new(&path).exists(),
+            "audio clip still exists"
+        );
         assert_eq!(store.count().unwrap(), 0);
+    }
+
+    #[test]
+    fn failed_remove_on_readonly_db_preserves_audio_file() {
+        let (store, _dir) = store();
+        let saved = store.save(sample("dog")).unwrap();
+        let path = saved.audio_path.clone().unwrap();
+        store
+            .conn
+            .lock()
+            .unwrap()
+            .execute_batch("PRAGMA query_only = ON;")
+            .unwrap();
+        assert!(store.remove(saved.id).is_err());
+        assert!(
+            std::path::Path::new(&path).exists(),
+            "audio clip must not be deleted when SQLite DELETE fails"
+        );
+        store
+            .conn
+            .lock()
+            .unwrap()
+            .execute_batch("PRAGMA query_only = OFF;")
+            .unwrap();
+        assert!(store.get(saved.id).unwrap().is_some());
     }
 
     #[test]

@@ -8,10 +8,10 @@ use std::io;
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{mpsc, Arc, Mutex};
+use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
-use anyhow::{anyhow, Context, Result};
+use anyhow::{Context, Result, anyhow};
 use overhear_core::child::die_with_parent;
 use serde::Deserialize;
 
@@ -156,24 +156,52 @@ impl Supervisor {
         on_restart: impl Fn(&Announce) + Send + 'static,
         on_give_up: impl Fn(&str) + Send + 'static,
     ) {
+        self.watch_with(
+            Duration::from_secs(1),
+            restart_backoff,
+            spawn,
+            on_restart,
+            on_give_up,
+        );
+    }
+
+    fn watch_with(
+        self: &Arc<Self>,
+        poll_interval: Duration,
+        backoff_fn: impl Fn(usize) -> Duration + Send + 'static,
+        spawner: impl Fn() -> Result<(Announce, Child)> + Send + 'static,
+        on_restart: impl Fn(&Announce) + Send + 'static,
+        on_give_up: impl Fn(&str) + Send + 'static,
+    ) -> std::thread::JoinHandle<()> {
         let this = Arc::clone(self);
         std::thread::spawn(move || {
             let mut restarts: VecDeque<Instant> = VecDeque::new();
             loop {
-                std::thread::sleep(Duration::from_secs(1));
+                std::thread::sleep(poll_interval);
                 if this.stopping.load(Ordering::Relaxed) {
                     return;
                 }
-                let status = {
+                let exited = {
                     let Ok(mut slot) = this.child.lock() else {
                         return;
                     };
-                    match slot.as_mut().map(|c| c.try_wait()) {
-                        Some(Ok(Some(status))) => status,
-                        _ => continue,
+                    match slot.as_mut() {
+                        Some(child) => match child.try_wait() {
+                            Ok(Some(status)) => {
+                                slot.take();
+                                Some(Some(status))
+                            }
+                            _ => None,
+                        },
+                        None => Some(None),
                     }
                 };
-                tracing::warn!(%status, "overhear-server exited");
+                let Some(maybe_status) = exited else {
+                    continue;
+                };
+                if let Some(status) = maybe_status {
+                    tracing::warn!(%status, "overhear-server exited");
+                }
 
                 let now = Instant::now();
                 restarts.retain(|t| now.duration_since(*t) < RESTART_WINDOW);
@@ -183,14 +211,14 @@ impl Supervisor {
                     on_give_up(msg);
                     return;
                 }
-                let backoff = restart_backoff(restarts.len());
+                let backoff = backoff_fn(restarts.len());
                 restarts.push_back(now);
                 std::thread::sleep(backoff);
                 if this.stopping.load(Ordering::Relaxed) {
                     return;
                 }
 
-                match spawn() {
+                match spawner() {
                     Ok((announce, mut child)) => {
                         if this.stopping.load(Ordering::Relaxed) {
                             kill_and_wait(&mut child);
@@ -209,7 +237,7 @@ impl Supervisor {
                     Err(err) => tracing::warn!(%err, "failed to restart overhear-server"),
                 }
             }
-        });
+        })
     }
 
     /// Stop the server and prevent further restarts.
@@ -277,5 +305,28 @@ mod tests {
         assert_eq!(restart_backoff(2), Duration::from_secs(4));
         assert_eq!(restart_backoff(5), Duration::from_secs(30));
         assert_eq!(restart_backoff(10), Duration::from_secs(30));
+    }
+
+    #[test]
+    fn watch_clears_exited_slot_and_invokes_on_give_up() {
+        let child = Command::new("sh").args(["-c", "exit 1"]).spawn().unwrap();
+        let supervisor = Arc::new(Supervisor {
+            child: Mutex::new(Some(child)),
+            stopping: AtomicBool::new(false),
+        });
+        let (tx, rx) = mpsc::channel();
+        let handle = supervisor.watch_with(
+            Duration::from_millis(5),
+            |_| Duration::from_millis(1),
+            || Err(anyhow!("simulated spawn failure")),
+            |_| {},
+            move |msg| {
+                let _ = tx.send(msg.to_string());
+            },
+        );
+        let msg = rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        assert!(msg.contains("giving up"));
+        handle.join().unwrap();
+        assert!(supervisor.child.lock().unwrap().is_none());
     }
 }

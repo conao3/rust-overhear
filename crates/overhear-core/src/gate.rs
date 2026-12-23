@@ -1,31 +1,27 @@
-//! 無音のあいだ ASR への供給を止めるゲート。
+//! Silence gate that pauses ASR feeding while audio is quiet.
 //!
-//! april-asr は供給された音声に対して常に推論を走らせるため、誰も
-//! 喋っていなくても 1 コアの 6 割前後を使い続ける。常駐アプリとしては
-//! 重すぎるので、振幅を見て静かな区間は供給しない。
-//!
-//! 止めたぶん ASR の内部時計は進まなくなる。リングバッファの絶対時間
-//! との差は [`ClockMap`] に区切りごとに残し、segment を組むときにトークンの
-//! 時刻ごとに足し戻す。
+//! `april-asr` runs continuous inference on every sample fed to it, burning roughly
+//! 60% of a CPU core even during complete silence. Suppressing quiet intervals keeps
+//! idle CPU near zero, while [`ClockMap`] records cumulative skipped samples so ASR
+//! token timestamps map back accurately to [`crate::ring::RingBuffer`] wall time.
 
 use std::collections::VecDeque;
 
-/// これを超えたら「音がある」とみなす (i16 の振幅)。
-/// 小さすぎると環境ノイズで開きっぱなしになり、大きすぎると小声を切る。
+/// Default PCM16 amplitude threshold above which audio is treated as active speech.
 pub const DEFAULT_THRESHOLD: u16 = 300;
-/// 静かになってから供給を続ける時間。語尾を切らないための余韻。
+/// Trailing duration kept open after speech drops below threshold so word endings are not clipped.
 const HANGOVER_MS: usize = 400;
 const LOOKBACK_MS: usize = 128;
 
 pub struct SilenceGate {
     threshold: u16,
     hangover: usize,
-    /// 余韻の残りサンプル数。0 なら閉じている。
+    /// Remaining hangover samples before closing (`0` means closed).
     remaining: usize,
-    /// 開いた瞬間に一緒に流す直前の音声。語頭を切らないため。
+    /// Pre-speech lookback ring flushed when the gate opens so initial consonants are preserved.
     lookback: VecDeque<i16>,
     lookback_samples: usize,
-    /// 供給しなかった累積サンプル数。
+    /// Cumulative number of samples withheld from the ASR engine.
     skipped: u64,
 }
 
@@ -50,9 +46,9 @@ impl SilenceGate {
         self.remaining > 0
     }
 
-    /// チャンクを受け取り、ASR へ流すべきものを返す。
+    /// Inspect an incoming PCM chunk and return any pieces that should be fed to ASR.
     ///
-    /// `force_closed` は聞き直しの再生中に使う (自分の音を拾い直さない)。
+    /// `force_closed` is set during clip replay so monitor output is never re-transcribed.
     pub fn admit(&mut self, chunk: &[i16], force_closed: bool) -> Vec<Vec<i16>> {
         if force_closed {
             self.remaining = 0;
@@ -90,25 +86,25 @@ impl SilenceGate {
     }
 }
 
-/// ASR の時計 (供給したサンプル数) から絶対時間 (受け取ったサンプル数) への対応。
+/// Piecewise mapping from ASR session time (fed samples) to capture wall time (pushed samples).
 ///
-/// 飛ばした量はゲートが閉じるたびに増えるので、segment ごとに一律の差では
-/// 戻せない。april は文の確定を次の音声が来てから出すことが多く、その時点の
-/// 差を足すと文間の無音ぶん区間が後ろへずれる。ゲートが開いた位置ごとに
-/// 「そこから先の飛ばし量」を持ち、トークンの時刻で引く。
+/// Because `april-asr` often finalizes an utterance only after the next utterance begins,
+/// adding a single current skip delta at finalization time would shift earlier tokens forward
+/// by the silence gap between sentences. Recording a step point each time the gate reopens
+/// lets each token look up the exact cumulative skip active when it was spoken.
 #[derive(Debug, Default)]
 pub struct ClockMap {
-    /// (fed sample offset, cumulative skipped samples from this offset onward), sorted ascending.
+    /// `(fed_sample_offset, cumulative_skipped_samples)` pairs sorted ascending by `fed_sample_offset`.
     points: Vec<(u64, u64)>,
     /// Cumulative skipped samples from the most recently evicted point.
     evicted_skipped: u64,
 }
 
-/// 対応点をこれ以上持たない。古い点はリングバッファの外を指すので捨ててよい。
+/// Maximum retained mapping points; older points fall outside the audio ring buffer.
 const MAX_CLOCK_POINTS: usize = 4096;
 
 impl ClockMap {
-    /// 供給位置 `fed` から先は累積 `skipped` サンプルを飛ばした時間軸にある。
+    /// Record that ASR sample positions from `fed` onward have skipped `skipped` cumulative samples.
     pub fn record(&mut self, fed: u64, skipped: u64) {
         match self.points.last_mut() {
             Some(&mut (_, last)) if last == skipped => return,
@@ -120,13 +116,13 @@ impl ClockMap {
         }
         self.points.push((fed, skipped));
         if self.points.len() > MAX_CLOCK_POINTS {
-            if let Some((_, skipped)) = self.points.drain(..MAX_CLOCK_POINTS / 2).last() {
+            if let Some((_, skipped)) = self.points.drain(..MAX_CLOCK_POINTS / 2).next_back() {
                 self.evicted_skipped = skipped;
             }
         }
     }
 
-    /// ASR の時刻 (ms) を絶対時間 (ms) にする。
+    /// Convert an ASR session timestamp (ms) to capture wall time (ms).
     pub fn to_absolute_ms(&self, asr_ms: u64, sample_rate: u32) -> u64 {
         let rate = sample_rate.max(1) as u64;
         let fed = asr_ms * rate / 1000;
@@ -149,6 +145,7 @@ impl Default for SilenceGate {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ring::RingBuffer;
 
     fn quiet() -> Vec<i16> {
         vec![10; 100]
@@ -162,7 +159,7 @@ mod tests {
         let mut gate = SilenceGate::new(DEFAULT_THRESHOLD, 1_000);
         assert!(gate.admit(&quiet(), false).is_empty());
         assert!(gate.admit(&quiet(), false).is_empty());
-        // 供給しなかったぶんは数えられている
+        // Withheld samples are tracked in `skipped_samples`.
         assert_eq!(gate.skipped_samples(), 200);
         assert!(!gate.is_open());
     }
@@ -170,11 +167,11 @@ mod tests {
     #[test]
     fn opens_with_lookback() {
         let mut gate = SilenceGate::new(DEFAULT_THRESHOLD, 1_000);
-        gate.admit(&quiet(), false); // 直前として覚えられる
+        gate.admit(&quiet(), false); // Retained in the lookback buffer.
         let out = gate.admit(&loud(), false);
-        // 語頭を切らないよう、直前の音声も一緒に流す
+        // Flush lookback samples ahead of the active chunk so word onsets are preserved.
         assert_eq!(out, vec![[quiet(), loud()].concat()]);
-        // 流した以上、飛ばした扱いは取り消す
+        // Flushed lookback samples are no longer counted as skipped.
         assert_eq!(gate.skipped_samples(), 0);
         assert!(gate.is_open());
     }
@@ -183,24 +180,24 @@ mod tests {
     fn hangover_keeps_feeding_after_speech() {
         let mut gate = SilenceGate::new(DEFAULT_THRESHOLD, 1_000);
         gate.admit(&loud(), false);
-        // 余韻のあいだは静かでも流す
+        // Continue feeding quiet chunks while hangover remains active.
         for _ in 0..4 {
             assert_eq!(gate.admit(&quiet(), false).len(), 1);
         }
-        // 余韻が切れたら閉じる
+        // Close once hangover expires.
         assert!(gate.admit(&quiet(), false).is_empty());
     }
 
     #[test]
     fn clock_map_offsets_each_token_by_its_own_gap() {
         let mut clock = ClockMap::default();
-        // 1 秒飛ばしてから 0 サンプル目を供給、2 秒ぶん話して、さらに 3 秒飛ばした。
+        // Skip 1s before sample 0, speak for 2s, then skip another 3s.
         clock.record(0, 16_000);
         clock.record(32_000, 64_000);
-        // 最初の文は 1 秒の差だけ戻す。確定が後から来ても 4 秒にはならない。
+        // First utterance shifts by 1s even if finalized after the second gap.
         assert_eq!(clock.to_absolute_ms(500, 16_000), 1_500);
         assert_eq!(clock.to_absolute_ms(1_999, 16_000), 2_999);
-        // 次の文は 4 秒の差。
+        // Second utterance shifts by 4s total.
         assert_eq!(clock.to_absolute_ms(2_000, 16_000), 6_000);
     }
 
@@ -209,18 +206,19 @@ mod tests {
         let mut clock = ClockMap::default();
         assert_eq!(clock.to_absolute_ms(100, 16_000), 100);
         clock.record(0, 1_600);
-        clock.record(0, 3_200); // 同じ位置は上書き
-        clock.record(800, 3_200); // 差が変わらなければ足さない
+        clock.record(0, 3_200); // Overwrite identical fed offset.
+        clock.record(800, 3_200); // Ignore unchanged skip delta.
         assert_eq!(clock.points, vec![(0, 3_200)]);
     }
 
     #[test]
     fn force_closed_ignores_loud_audio() {
         let mut gate = SilenceGate::new(DEFAULT_THRESHOLD, 1_000);
-        // 聞き直しの再生中は、音が大きくても拾わない
+        // Muted playback intervals stay closed regardless of amplitude.
         assert!(gate.admit(&loud(), true).is_empty());
         assert_eq!(gate.skipped_samples(), 100);
     }
+
     #[test]
     fn gate_timing_is_independent_of_capture_chunk_size() {
         for chunk_size in [1, 5, 10, 20, 40, 100] {
@@ -250,7 +248,9 @@ mod tests {
         // Token arrives at raw ASR ms 2_150 (150ms after resume).
         let raw_asr_ms = 2_150;
         let latency_ms = 400;
-        let fixed = clock.to_absolute_ms(raw_asr_ms, 16_000).saturating_sub(latency_ms);
+        let fixed = clock
+            .to_absolute_ms(raw_asr_ms, 16_000)
+            .saturating_sub(latency_ms);
         assert_eq!(fixed, 21_750);
     }
 
@@ -279,35 +279,78 @@ mod tests {
     }
 
     #[test]
-    fn randomized_sample_conservation_and_clock_monotonicity() {
+    fn randomized_sample_conservation_clock_monotonicity_and_ring_alignment() {
         let mut seed: u64 = 0x9e37_79b9_7f4a_7c15;
         let mut next_u64 = || {
-            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            seed = seed
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
             seed
         };
-        let sample_rate = 16_000u32;
+        // Use 1,000 Hz (1 sample == 1 ms) to verify exact sample-to-millisecond RingBuffer alignment.
+        let sample_rate = 1_000u32;
         for _case in 0..32 {
             let mut gate = SilenceGate::new(DEFAULT_THRESHOLD, sample_rate);
             let mut clock = ClockMap::default();
+            let mut ring = RingBuffer::new(sample_rate, 60);
             let mut total_in: u64 = 0;
             let mut total_fed: u64 = 0;
             let mut prev_abs_ms: u64 = 0;
-            for _step in 0..80 {
-                let len = ((next_u64() % 512) + 1) as usize;
+            let mut spoken_spans: Vec<(u64, u64, i16, usize)> = Vec::new();
+
+            for step in 0..80 {
+                let len = ((next_u64() % 256) + 1) as usize;
                 let loud = (next_u64() % 3) == 0;
                 let muted = (next_u64() % 8) == 0;
-                let sample = if loud { 5000 } else { 10 };
+                let sample = if muted {
+                    0
+                } else if loud {
+                    1_000 + step as i16
+                } else {
+                    10
+                };
                 let chunk = vec![sample; len];
+                ring.push(&chunk);
                 total_in += len as u64;
-                for piece in gate.admit(&chunk, muted) {
-                    total_fed += piece.len() as u64;
+
+                let pieces = gate.admit(&chunk, muted);
+                if !pieces.is_empty() {
                     clock.record(total_fed, gate.skipped_samples());
                 }
-                let abs_ms = clock.to_absolute_ms(total_fed * 1000 / sample_rate as u64, sample_rate);
-                assert!(abs_ms >= prev_abs_ms, "clock went backwards: {abs_ms} < {prev_abs_ms}");
-                prev_abs_ms = abs_ms;
+                if loud && !muted {
+                    assert_eq!(pieces.len(), 1);
+                    let piece_len = pieces[0].len();
+                    let lookback_len = piece_len - len;
+                    let asr_start_ms = total_fed + lookback_len as u64;
+                    let asr_last_ms = asr_start_ms + len as u64 - 1;
+                    spoken_spans.push((asr_start_ms, asr_last_ms, sample, len));
+                }
+                for piece in pieces {
+                    total_fed += piece.len() as u64;
+                }
+                if total_fed > 0 {
+                    let abs_ms = clock.to_absolute_ms(total_fed - 1, sample_rate);
+                    assert!(
+                        abs_ms >= prev_abs_ms,
+                        "clock went backwards: {abs_ms} < {prev_abs_ms}"
+                    );
+                    prev_abs_ms = abs_ms;
+                }
             }
+
+            assert_eq!(ring.total_samples(), total_in);
             assert_eq!(gate.skipped_samples() + total_fed, total_in);
+
+            // Every spoken chunk's inclusive ASR timestamp range must map back to the exact samples in RingBuffer.
+            for (asr_start, asr_last, expected_sample, expected_len) in spoken_spans {
+                let abs_start = clock.to_absolute_ms(asr_start, sample_rate);
+                let abs_end = clock.to_absolute_ms(asr_last, sample_rate) + 1;
+                assert_eq!(abs_end - abs_start, expected_len as u64);
+                let sliced = ring
+                    .slice_ms(abs_start, abs_end)
+                    .expect("spoken span must remain buffered in ring");
+                assert_eq!(sliced, vec![expected_sample; expected_len]);
+            }
         }
     }
 }

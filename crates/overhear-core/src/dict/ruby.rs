@@ -109,6 +109,7 @@ fn compact_gloss(definition: &str) -> Gloss {
         if let Some(end) = match c {
             '《' => Some('》'),
             '〈' => Some('〉'),
+            '【' => Some('】'),
             '(' => Some(')'),
             '（' => Some('）'),
             '[' => Some(']'),
@@ -259,6 +260,10 @@ mod tests {
             Gloss::Text("論文".into())
         );
         assert_eq!(
+            compact_gloss("《C》【fóutou | 英fə́utəu】『写真』[photographの短縮形]"),
+            Gloss::Text("写真".into())
+        );
+        assert_eq!(
             compact_gloss("(物を)聞く;聞こえる"),
             Gloss::Text("聞く".into())
         );
@@ -358,6 +363,9 @@ mod tests {
     #[test]
     fn bundled_dictionary_ruby_omits_abbreviation_explanations() {
         if std::env::var_os("EJDICT_PATH").is_none() {
+            if std::env::var("OVERHEAR_REQUIRE_BUNDLED_DICTS").as_deref() == Ok("1") {
+                panic!("OVERHEAR_REQUIRE_BUNDLED_DICTS=1 but EJDICT_PATH is unset");
+            }
             return;
         }
         let dict = DictionaryRegistry::from_env();
