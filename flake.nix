@@ -115,6 +115,7 @@
               overhearNodejs
               overhearPnpm
               prettier
+              cargo-deny
               pkg-config
               pipewire # pw-record (system audio capture)
               sqlite

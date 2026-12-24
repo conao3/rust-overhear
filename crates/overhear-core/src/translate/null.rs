@@ -16,7 +16,7 @@ impl Translator for NullTranslator {
     }
 
     fn display_name(&self) -> &str {
-        "翻訳しない"
+        "No translation"
     }
 
     fn capabilities(&self) -> TranslatorCapabilities {

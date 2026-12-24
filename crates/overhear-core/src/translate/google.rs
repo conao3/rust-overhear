@@ -77,7 +77,7 @@ impl Translator for GoogleTranslator {
     async fn availability(&self) -> Availability {
         match self.keys.get(self.id()) {
             Some(_) => Availability::ok(),
-            None => Availability::unavailable("API キーが未設定 (設定タブで入れる)"),
+            None => Availability::unavailable("API key is not set (add it in the Settings tab)"),
         }
     }
 
@@ -85,7 +85,7 @@ impl Translator for GoogleTranslator {
         let key = self
             .keys
             .get(self.id())
-            .ok_or_else(|| TranslateError::Unavailable("API キーが未設定".into()))?;
+            .ok_or_else(|| TranslateError::Unavailable("API key is not set".into()))?;
 
         let mut body = serde_json::json!({
             "q": req.text,
@@ -118,7 +118,7 @@ impl Translator for GoogleTranslator {
             .into_iter()
             .next()
             .map(|t| t.translated_text)
-            .ok_or_else(|| TranslateError::Failed("訳文が空だった".into()))
+            .ok_or_else(|| TranslateError::Failed("the translation was empty".into()))
     }
 }
 

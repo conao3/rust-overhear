@@ -10,11 +10,11 @@ test("formatMs formats minutes and zero-padded seconds", () => {
 });
 
 test("formatDuration formats minutes and seconds without negative values", () => {
-  assert.equal(formatDuration(-1000), "0秒");
-  assert.equal(formatDuration(0), "0秒");
-  assert.equal(formatDuration(12_000), "12秒");
-  assert.equal(formatDuration(60_000), "1分");
-  assert.equal(formatDuration(75_000), "1分15秒");
+  assert.equal(formatDuration(-1000), "0 sec");
+  assert.equal(formatDuration(0), "0 sec");
+  assert.equal(formatDuration(12_000), "12 sec");
+  assert.equal(formatDuration(60_000), "1 min");
+  assert.equal(formatDuration(75_000), "1 min 15 sec");
 });
 
 test("audioUrl resolves relative paths against graphql endpoint origin", () => {

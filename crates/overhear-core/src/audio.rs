@@ -86,12 +86,12 @@ pub fn spawn(cfg: &CaptureConfig, tx: mpsc::UnboundedSender<Vec<i16>>) -> Result
     // Ensure pw-record never outlives the parent process.
     let mut child = die_with_parent(&mut cmd)
         .spawn()
-        .context("pw-record の起動に失敗した (PipeWire は動いているか)")?;
+        .context("failed to start pw-record (is PipeWire running?)")?;
 
     let mut stdout = child
         .stdout
         .take()
-        .context("pw-record の stdout が取れない")?;
+        .context("failed to capture pw-record stdout")?;
 
     // Read up to ~128ms per call; `read` returns as soon as buffered samples arrive.
     let chunk_samples = (cfg.sample_rate as usize / 1000) * 128;
@@ -111,13 +111,13 @@ pub fn spawn(cfg: &CaptureConfig, tx: mpsc::UnboundedSender<Vec<i16>>) -> Result
                 }
                 Err(err) if err.kind() == ErrorKind::Interrupted => continue,
                 Err(err) => {
-                    tracing::warn!(?err, "pw-record の読み取りが失敗した");
+                    tracing::warn!(?err, "failed to read from pw-record");
                     break;
                 }
             }
         }
         reader_alive.store(false, Ordering::Relaxed);
-        tracing::info!("音声キャプチャのストリームが終了した");
+        tracing::info!("audio capture stream ended");
     });
 
     Ok(CaptureHandle { child, alive })

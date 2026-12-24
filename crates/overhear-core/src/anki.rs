@@ -64,7 +64,7 @@ impl AnkiConnect {
             .await
             .with_context(|| {
                 format!(
-                    "Anki に接続できない ({})。Anki を起動し AnkiConnect アドオンを入れること",
+                    "could not connect to Anki ({}); start Anki and install the AnkiConnect add-on",
                     self.endpoint
                 )
             })?;
@@ -73,9 +73,9 @@ impl AnkiConnect {
             .context("AnkiConnect returned an HTTP error")?
             .json()
             .await
-            .context("AnkiConnect の応答を解釈できない")?;
+            .context("failed to parse the AnkiConnect response")?;
         if let Some(err) = parsed.error {
-            return Err(anyhow!("AnkiConnect がエラーを返した: {err}"));
+            return Err(anyhow!("AnkiConnect returned an error: {err}"));
         }
         Ok(parsed.result.unwrap_or(Value::Null))
     }
@@ -85,7 +85,7 @@ impl AnkiConnect {
         let v = self.call("version", json!({})).await?;
         v.as_u64()
             .and_then(|n| u32::try_from(n).ok())
-            .ok_or_else(|| anyhow!("version の応答が数値でない"))
+            .ok_or_else(|| anyhow!("the version response is not a number"))
     }
 
     /// Create the target deck if missing; succeeds idempotently when it already exists.
@@ -118,7 +118,7 @@ impl AnkiConnect {
         let result = self.call("addNote", json!({ "note": payload })).await?;
         result
             .as_i64()
-            .ok_or_else(|| anyhow!("addNote が note id を返さなかった"))
+            .ok_or_else(|| anyhow!("addNote did not return a note id"))
     }
 }
 
@@ -247,6 +247,6 @@ mod tests {
         // Closed port with no listener.
         let anki = AnkiConnect::new("http://127.0.0.1:1");
         let err = anki.version().await.unwrap_err().to_string();
-        assert!(err.contains("Anki に接続できない"), "{err}");
+        assert!(err.contains("could not connect to Anki"), "{err}");
     }
 }

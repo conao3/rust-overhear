@@ -8,7 +8,10 @@ import { client } from "./lib/apollo";
 import "./index.css";
 import { RubyProvider } from "./lib/ruby";
 
-ReactDOM.createRoot(document.getElementById("root")!).render(
+const root = document.getElementById("root");
+if (!root) throw new Error("#root is missing");
+
+ReactDOM.createRoot(root).render(
   <React.StrictMode>
     <ApolloProvider client={client}>
       <RubyProvider>

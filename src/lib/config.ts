@@ -53,11 +53,11 @@ export async function fetchAudioObjectUrl(
   });
   if (res.status === 404) {
     throw new AudioUnavailableError(
-      "この音声は保持期間を過ぎたため、再生できません",
+      "This audio is no longer kept and cannot be replayed",
     );
   }
   if (!res.ok) {
-    throw new Error(`音声を取得できない (HTTP ${res.status})`);
+    throw new Error(`Could not fetch the audio (HTTP ${res.status})`);
   }
   return URL.createObjectURL(await res.blob());
 }
@@ -74,7 +74,9 @@ export function formatDuration(ms: number): string {
   const minutes = Math.floor(seconds / 60);
   const remainder = seconds % 60;
   return [
-    minutes > 0 ? `${minutes}分` : "",
-    remainder > 0 || minutes === 0 ? `${remainder}秒` : "",
-  ].join("");
+    minutes > 0 ? `${minutes} min` : "",
+    remainder > 0 || minutes === 0 ? `${remainder} sec` : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
 }

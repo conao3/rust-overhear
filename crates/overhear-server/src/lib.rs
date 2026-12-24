@@ -3,6 +3,7 @@
 //! Exposes `127.0.0.1` HTTP and `graphql-ws` endpoints rather than custom Tauri IPC
 //! so streaming subtitle revisions flow natively into Apollo Client subscriptions.
 
+pub mod access;
 pub mod cli;
 pub mod schema;
 pub mod types;
@@ -18,6 +19,7 @@ use async_graphql_axum::{GraphQLProtocol, GraphQLRequest, GraphQLResponse, Graph
 use axum::Router;
 use axum::extract::{Path, State, WebSocketUpgrade};
 use axum::http::{HeaderMap, StatusCode, header};
+use axum::middleware;
 use axum::response::{Html, IntoResponse, Response};
 use axum::routing::{get, post};
 use overhear_cli::{CliError, GlobalArgs};
@@ -32,6 +34,7 @@ use overhear_core::vocab::VocabStore;
 use overhear_core::{EngineChoice, Overhear, RuntimeConfig};
 use rand::RngExt;
 
+use access::AccessPolicy;
 use cli::{Cli, Command, ServerCommand, StartServerArgs, StartServerOutput};
 use schema::{MutationRoot, OverhearSchema, QueryRoot, SubscriptionRoot};
 
@@ -48,7 +51,9 @@ pub fn build_schema(overhear: Arc<Overhear>) -> OverhearSchema {
         .finish()
 }
 
-pub fn build_router(state: AppState, enable_graphiql: bool) -> Router {
+/// Build the router for a server bound to `127.0.0.1:<port>`.
+pub fn build_router(state: AppState, enable_graphiql: bool, port: u16) -> Router {
+    let policy = Arc::new(AccessPolicy::new(port));
     let mut app = Router::new()
         .route("/graphql", post(graphql_handler))
         .route("/graphql", get(graphql_ws_handler))
@@ -56,7 +61,8 @@ pub fn build_router(state: AppState, enable_graphiql: bool) -> Router {
     if enable_graphiql {
         app = app.route("/", get(graphiql));
     }
-    app.layer(tower_http::cors::CorsLayer::permissive())
+    app.layer(policy.cors())
+        .layer(middleware::from_fn_with_state(policy, access::enforce))
         .with_state(state)
 }
 
@@ -192,7 +198,7 @@ async fn start_server(global: &GlobalArgs, args: StartServerArgs) -> Result<(), 
     let data_dir = overhear_core::data_dir().map_err(other)?;
     let settings = Arc::new(
         SettingsStore::open(&data_dir)
-            .context("設定を読めない")
+            .context("failed to load settings")
             .map_err(other)?,
     );
 
@@ -201,14 +207,14 @@ async fn start_server(global: &GlobalArgs, args: StartServerArgs) -> Result<(), 
     let api_keys = match ApiKeys::load(Box::new(KeyringBackend), &["deepl", "google"]) {
         Ok(keys) => keys,
         Err(err) => {
-            tracing::warn!(%err, "API キーを読めないので、キー無しで続ける");
+            tracing::warn!(%err, "failed to read API keys; continuing without them");
             ApiKeys::load(Box::new(KeyringBackend), &[]).map_err(other)?
         }
     };
     let api_keys = Arc::new(api_keys);
 
     let registry = TranslatorRegistry::with_defaults(Arc::clone(&api_keys))
-        .context("翻訳エンジンの設定")
+        .context("failed to configure translation engines")
         .map_err(other)?;
     match &args.translator {
         Some(id) => registry
@@ -244,12 +250,15 @@ async fn start_server(global: &GlobalArgs, args: StartServerArgs) -> Result<(), 
 
     let dictionaries = DictionaryRegistry::from_env();
     if dictionaries.is_empty() {
-        tracing::warn!("辞書が 1 つも読み込めなかった。単語の語義は出ない");
+        tracing::warn!("no dictionaries were loaded; word definitions will be unavailable");
     }
     let vocab = VocabStore::open(&data_dir)
-        .context("語彙ストアを開けない")
+        .context("failed to open the vocabulary store")
         .map_err(other)?;
-    tracing::info!(saved = vocab.count().unwrap_or(0), "語彙ストアを読み込んだ");
+    tracing::info!(
+        saved = vocab.count().unwrap_or(0),
+        "loaded the vocabulary store"
+    );
 
     let translators = Arc::new(registry);
     // Warm up the default translation model in the background so the first request does not stall.
@@ -274,7 +283,7 @@ async fn start_server(global: &GlobalArgs, args: StartServerArgs) -> Result<(), 
     };
 
     let overhear = Overhear::start(config, services)
-        .context("パイプラインの起動")
+        .context("failed to start the pipeline")
         .map_err(other)?;
     if refinement_enabled {
         overhear.set_refinement_enabled(true).await.map_err(other)?;
@@ -283,6 +292,9 @@ async fn start_server(global: &GlobalArgs, args: StartServerArgs) -> Result<(), 
     let schema = build_schema(Arc::clone(&overhear));
 
     let token = if args.no_auth {
+        tracing::warn!(
+            "authentication is disabled by --no-auth; any local process can read subtitles and change settings"
+        );
         None
     } else {
         Some(random_token())
@@ -293,16 +305,15 @@ async fn start_server(global: &GlobalArgs, args: StartServerArgs) -> Result<(), 
         overhear,
         token: token.clone(),
     };
-    let app = build_router(state, args.graphiql);
-
     // Bind strictly to 127.0.0.1, defaulting to an OS-assigned ephemeral port.
     let addr = SocketAddr::from(([127, 0, 0, 1], args.port.unwrap_or(0)));
     let listener = tokio::net::TcpListener::bind(addr)
         .await
-        .map_err(|err| CliError::Target(format!("{addr} を bind できない: {err}")))?;
+        .map_err(|err| CliError::Target(format!("failed to bind {addr}: {err}")))?;
     let local = listener
         .local_addr()
         .map_err(|err| CliError::Other(err.to_string()))?;
+    let app = build_router(state, args.graphiql, local.port());
 
     // Emit startup connection metadata consumed by Tauri and webviews.
     let announce = StartServerOutput {
@@ -315,7 +326,7 @@ async fn start_server(global: &GlobalArgs, args: StartServerArgs) -> Result<(), 
     overhear_cli::emit(global, &value);
     let _ = std::io::stdout().flush();
 
-    tracing::info!(%local, "overhear-server を起動した");
+    tracing::info!(%local, "started overhear-server");
     axum::serve(listener, app)
         .await
         .map_err(|err| CliError::Other(err.to_string()))
@@ -325,7 +336,7 @@ fn execute(cli: Cli) -> Result<(), CliError> {
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
-        .map_err(|err| CliError::Other(format!("tokio の起動: {err}")))?;
+        .map_err(|err| CliError::Other(format!("failed to start tokio: {err}")))?;
     match cli.command {
         Command::Server(ServerCommand::StartServer(args)) => {
             runtime.block_on(start_server(&cli.global, args))

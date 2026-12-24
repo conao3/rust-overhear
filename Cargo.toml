@@ -4,9 +4,12 @@ members = ["crates/overhear-cli", "crates/overhear-core", "crates/overhear-serve
 
 [workspace.package]
 version = "0.1.0"
-edition = "2021"
+edition = "2024"
 license = "GPL-3.0-only"
 repository = "https://github.com/conao3/rust-overhear"
+
+[workspace.lints.clippy]
+unwrap_used = "warn"
 
 [workspace.dependencies]
 overhear-cli = { path = "crates/overhear-cli" }

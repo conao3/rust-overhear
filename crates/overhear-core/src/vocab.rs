@@ -12,6 +12,8 @@ use anyhow::{Context, Result};
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
 
+use crate::sync::MutexExt;
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct VocabItem {
     pub id: i64,
@@ -81,9 +83,9 @@ impl VocabStore {
             CREATE INDEX IF NOT EXISTS vocab_lemma_idx ON vocab(lemma);
             "#,
         )
-        .context("スキーマの作成")?;
+        .context("failed to create the schema")?;
 
-        tracing::info!(dir = %data_dir.display(), "語彙ストアを開いた");
+        tracing::info!(dir = %data_dir.display(), "opened the vocabulary store");
         Ok(Self {
             conn: Mutex::new(conn),
             data_dir,
@@ -110,10 +112,7 @@ impl VocabStore {
             .as_ref()
             .map(|file| file.path().to_string_lossy().into_owned());
 
-        let mut conn = self
-            .conn
-            .lock()
-            .map_err(|_| anyhow::anyhow!("lock poisoned"))?;
+        let mut conn = self.conn.lock_recover();
         let tx = conn.transaction()?;
         tx.execute(
             "INSERT INTO vocab (lemma, surface, sentence, translation, definition, audio_path, created_at)
@@ -155,10 +154,7 @@ impl VocabStore {
     }
 
     pub fn list(&self, limit: usize, offset: usize) -> Result<Vec<VocabItem>> {
-        let conn = self
-            .conn
-            .lock()
-            .map_err(|_| anyhow::anyhow!("lock poisoned"))?;
+        let conn = self.conn.lock_recover();
         let mut stmt = conn.prepare(
             "SELECT id, lemma, surface, sentence, translation, definition, audio_path, created_at, anki_note_id
              FROM vocab ORDER BY id DESC LIMIT ?1 OFFSET ?2",
@@ -168,10 +164,7 @@ impl VocabStore {
     }
 
     pub fn get(&self, id: i64) -> Result<Option<VocabItem>> {
-        let conn = self
-            .conn
-            .lock()
-            .map_err(|_| anyhow::anyhow!("lock poisoned"))?;
+        let conn = self.conn.lock_recover();
         Ok(conn
             .query_row(
                 "SELECT id, lemma, surface, sentence, translation, definition, audio_path, created_at, anki_note_id
@@ -183,10 +176,7 @@ impl VocabStore {
     }
 
     pub fn remove(&self, id: i64) -> Result<bool> {
-        let conn = self
-            .conn
-            .lock()
-            .map_err(|_| anyhow::anyhow!("lock poisoned"))?;
+        let conn = self.conn.lock_recover();
         let deleted: Option<Option<String>> = conn
             .query_row(
                 "DELETE FROM vocab WHERE id = ?1 RETURNING audio_path",
@@ -196,10 +186,10 @@ impl VocabStore {
             .optional()?;
         match deleted {
             Some(Some(path)) => {
-                if let Err(err) = std::fs::remove_file(&path) {
-                    if err.kind() != std::io::ErrorKind::NotFound {
-                        tracing::warn!(%err, %path, "failed to remove vocab audio file");
-                    }
+                if let Err(err) = std::fs::remove_file(&path)
+                    && err.kind() != std::io::ErrorKind::NotFound
+                {
+                    tracing::warn!(%err, %path, "failed to remove vocab audio file");
                 }
                 Ok(true)
             }
@@ -209,10 +199,7 @@ impl VocabStore {
     }
 
     pub fn mark_anki(&self, id: i64, note_id: i64) -> Result<()> {
-        let conn = self
-            .conn
-            .lock()
-            .map_err(|_| anyhow::anyhow!("lock poisoned"))?;
+        let conn = self.conn.lock_recover();
         conn.execute(
             "UPDATE vocab SET anki_note_id = ?1 WHERE id = ?2",
             params![note_id, id],
@@ -221,10 +208,7 @@ impl VocabStore {
     }
 
     pub fn count(&self) -> Result<i64> {
-        let conn = self
-            .conn
-            .lock()
-            .map_err(|_| anyhow::anyhow!("lock poisoned"))?;
+        let conn = self.conn.lock_recover();
         Ok(conn.query_row("SELECT COUNT(*) FROM vocab", [], |row| row.get(0))?)
     }
 }

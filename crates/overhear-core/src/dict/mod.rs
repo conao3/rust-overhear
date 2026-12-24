@@ -25,10 +25,10 @@ pub enum Pos {
 impl Pos {
     pub fn label(&self) -> &'static str {
         match self {
-            Pos::Noun => "名詞",
-            Pos::Verb => "動詞",
-            Pos::Adjective => "形容詞",
-            Pos::Adverb => "副詞",
+            Pos::Noun => "noun",
+            Pos::Verb => "verb",
+            Pos::Adjective => "adjective",
+            Pos::Adverb => "adverb",
         }
     }
 
@@ -85,21 +85,21 @@ impl DictionaryRegistry {
         // Order English-Japanese first for quick comprehension, followed by WordNet for nuance.
         match ejdict::EjDict::from_env() {
             Ok(dict) => dictionaries.push(Arc::new(dict)),
-            Err(err) => tracing::warn!(%err, "英和辞書を読み込めなかった"),
+            Err(err) => tracing::warn!(%err, "failed to load the English-Japanese dictionary"),
         }
         match wordnet::WordNet::from_env() {
             Ok(wn) => {
                 let wn = Arc::new(wn);
                 match wordnet_ja::JapaneseWordNet::from_env(wn.clone()) {
                     Ok(dict) => dictionaries.push(Arc::new(dict)),
-                    Err(err) => tracing::warn!(%err, "日本語 WordNet を読み込めなかった"),
+                    Err(err) => tracing::warn!(%err, "failed to load the Japanese WordNet"),
                 }
                 dictionaries.push(wn);
             }
-            Err(err) => tracing::warn!(%err, "WordNet を読み込めなかった"),
+            Err(err) => tracing::warn!(%err, "failed to load WordNet"),
         }
         let pronunciation = ipa::IpaDict::from_env().unwrap_or_else(|err| {
-            tracing::warn!(%err, "発音辞書を読み込めなかった");
+            tracing::warn!(%err, "failed to load the pronunciation dictionary");
             ipa::IpaDict::default()
         });
         Self {

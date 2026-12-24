@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow};
 use overhear_core::child::die_with_parent;
+use overhear_core::sync::MutexExt;
 use serde::Deserialize;
 
 /// Stop restarting after this many crashes inside `RESTART_WINDOW`.
@@ -182,9 +183,7 @@ impl Supervisor {
                     return;
                 }
                 let exited = {
-                    let Ok(mut slot) = this.child.lock() else {
-                        return;
-                    };
+                    let mut slot = this.child.lock_recover();
                     match slot.as_mut() {
                         Some(child) => match child.try_wait() {
                             Ok(Some(status)) => {
@@ -224,7 +223,8 @@ impl Supervisor {
                             kill_and_wait(&mut child);
                             return;
                         }
-                        if let Ok(mut slot) = this.child.lock() {
+                        {
+                            let mut slot = this.child.lock_recover();
                             if this.stopping.load(Ordering::Relaxed) {
                                 kill_and_wait(&mut child);
                                 return;
@@ -243,10 +243,8 @@ impl Supervisor {
     /// Stop the server and prevent further restarts.
     pub fn stop(&self) {
         self.stopping.store(true, Ordering::Relaxed);
-        if let Ok(mut slot) = self.child.lock() {
-            if let Some(mut child) = slot.take() {
-                kill_and_wait(&mut child);
-            }
+        if let Some(mut child) = self.child.lock_recover().take() {
+            kill_and_wait(&mut child);
         }
     }
 }

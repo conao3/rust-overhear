@@ -22,15 +22,15 @@ pub enum Instance {
 fn runtime_dir() -> Result<PathBuf> {
     std::env::var("XDG_RUNTIME_DIR")
         .map(PathBuf::from)
-        .context("XDG_RUNTIME_DIR が未設定")
+        .context("XDG_RUNTIME_DIR is not set")
 }
 
 pub fn acquire() -> Result<Instance> {
     let dir = runtime_dir()?;
     let lock_path = dir.join("overhear.lock");
     let socket_path = dir.join("overhear.sock");
-    let lock =
-        File::create(&lock_path).with_context(|| format!("{} を作れない", lock_path.display()))?;
+    let lock = File::create(&lock_path)
+        .with_context(|| format!("failed to create {}", lock_path.display()))?;
     let locked = unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0;
     if !locked {
         // Ignore connection failure if the primary has not bound the socket yet.

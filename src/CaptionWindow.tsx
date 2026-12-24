@@ -147,7 +147,7 @@ export function CaptionWindow() {
             </>
           ) : (
             <p className="text-center text-sm text-ink-muted">
-              音声を待っている…
+              Waiting for audio…
             </p>
           )}
         </div>

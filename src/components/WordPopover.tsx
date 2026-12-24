@@ -58,6 +58,7 @@ export function WordPopover({
   const [saveMessage, setSaveMessage] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a different word must reset the save state
   useEffect(() => {
     setSaveMessage(null);
     setSaved(false);
@@ -70,7 +71,7 @@ export function WordPopover({
     try {
       await onSave?.(segment, token);
       setSaved(true);
-      setSaveMessage(`「${label}」を語彙に保存しました`);
+      setSaveMessage(`Saved "${label}" to vocabulary`);
     } catch (err) {
       setSaveMessage(err instanceof Error ? err.message : String(err));
     }
@@ -79,7 +80,7 @@ export function WordPopover({
   const dialog = (
     <Dialog
       id={dialogId}
-      aria-label={`${label} の辞書`}
+      aria-label={`Dictionary: ${label}`}
       className="dictionary-dialog flex min-h-0 flex-col outline-none"
     >
       <div className="flex shrink-0 items-center justify-between gap-3 border-b border-white/10 px-4 py-2">
@@ -96,21 +97,21 @@ export function WordPopover({
               className="rounded bg-accent/20 px-2 py-1 text-xs outline-none data-[disabled]:opacity-50 data-[focus-visible]:ring-2 data-[focus-visible]:ring-accent data-[hovered]:bg-accent/30"
               onPress={() => void save()}
             >
-              {saved ? "保存済み" : saving ? "保存中…" : "語彙に保存"}
+              {saved ? "Saved" : saving ? "Saving…" : "Save word"}
             </Button>
           )}
           <Button
             onPress={onClose}
-            aria-label="辞書を閉じる"
+            aria-label="Close dictionary"
             className="rounded px-2 py-1 text-xs text-ink-muted outline-none data-[focus-visible]:ring-2 data-[focus-visible]:ring-accent data-[hovered]:bg-white/10"
           >
-            閉じる
+            Close
           </Button>
         </div>
       </div>
-      <div
-        role="region"
-        aria-label="語義"
+      <section
+        aria-label="Definitions"
+        // biome-ignore lint/a11y/noNoninteractiveTabindex: keyboard users need to scroll this region
         tabIndex={0}
         className="min-h-0 overflow-y-auto overscroll-contain px-4 py-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent"
       >
@@ -121,25 +122,26 @@ export function WordPopover({
         )}
         {loading ? (
           <p role="status" className="text-ink-muted">
-            辞書を引いている…
+            Looking up…
           </p>
         ) : error ? (
           <div role="alert">
-            <p className="text-amber-300">辞書を取得できませんでした。</p>
+            <p className="text-amber-300">Could not load dictionary entries.</p>
             <Button
               className="mt-2 rounded bg-white/10 px-2 py-1 outline-none data-[focus-visible]:ring-2 data-[focus-visible]:ring-accent"
               onPress={() => void refetch().catch(() => {})}
             >
-              再試行
+              Retry
             </Button>
           </div>
         ) : entries.length === 0 ? (
           <p className="text-ink-muted">
-            「{label}」は辞書に見つかりませんでした。
+            No dictionary entry for &quot;{label}&quot;.
           </p>
         ) : (
           <div className="flex flex-col gap-4">
             {entries.map((entry, index) => (
+              // biome-ignore lint/suspicious/noArrayIndexKey: entries are fixed for a word and can repeat
               <section key={`${entry.source}-${entry.lemma}-${index}`}>
                 <h3 className="flex flex-wrap items-baseline gap-2">
                   <span className="font-medium">{entry.lemma}</span>
@@ -150,30 +152,32 @@ export function WordPopover({
                   )}
                   <span className="text-xs text-ink-muted">
                     {entry.source === "ejdict"
-                      ? "英和 (ejdict)"
+                      ? "English-Japanese (EJDict)"
                       : entry.source === "wordnet-ja"
-                        ? "英和 (日本語 WordNet)"
+                        ? "English-Japanese (Japanese WordNet)"
                         : entry.source === "wordnet"
-                          ? "英英 (WordNet)"
+                          ? "English (WordNet)"
                           : entry.source}
                   </span>
                 </h3>
                 {entry.ipaUs && (
-                  <p className="mt-1 break-words" aria-label="米語の発音記号">
-                    <span className="mr-2 text-xs text-ink-muted">米 IPA</span>
+                  <p className="mt-1 break-words">
+                    <span className="mr-2 text-xs text-ink-muted">US IPA</span>
                     <span lang="en-US">{entry.ipaUs}</span>
                   </p>
                 )}
                 <ol className="mt-1 list-decimal space-y-2 pl-5 text-ink-muted">
                   {entry.senses.map((sense, i) => (
+                    // biome-ignore lint/suspicious/noArrayIndexKey: senses are fixed and can repeat
                     <li key={i}>
                       {sense.definition}
                       {sense.synonyms.length > 0 && (
                         <span className="ml-1 opacity-70">
-                          ＝ {sense.synonyms.join(", ")}
+                          = {sense.synonyms.join(", ")}
                         </span>
                       )}
                       {sense.examples.map((example, j) => (
+                        // biome-ignore lint/suspicious/noArrayIndexKey: examples are fixed and can repeat
                         <p key={j} className="mt-1 text-xs italic">
                           {example}
                         </p>
@@ -190,7 +194,7 @@ export function WordPopover({
             {displayText(segment)}
           </p>
         )}
-      </div>
+      </section>
     </Dialog>
   );
 

@@ -6,6 +6,9 @@ license.workspace = true
 repository.workspace = true
 description = "Capture, recognition, and translation pipeline for overhear"
 
+[lints]
+workspace = true
+
 [features]
 default = ["april"]
 # Requires linking against libaprilasr.so; the flake devShell injects APRIL_LIB_DIR.

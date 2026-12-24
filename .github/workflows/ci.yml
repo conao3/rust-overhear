@@ -41,3 +41,36 @@ jobs:
         run: pnpm install --frozen-lockfile
       - name: Run CI checks
         run: make ci
+
+  deny:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@v32.1.1
+      - name: Check advisories and licenses
+        run: nix run --inputs-from . nixpkgs#cargo-deny -- check advisories licenses
+
+  nix:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      CACHIX_CACHE: ${{ vars.CACHIX_CACHE }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@v32.1.1
+      # cache.nixos.org serves nixpkgs. Set the CACHIX_CACHE variable to also reuse
+      # the Rust dependency and frontend derivations between runs.
+      - uses: cachix/cachix-action@v17
+        if: env.CACHIX_CACHE != ''
+        with:
+          name: ${{ env.CACHIX_CACHE }}
+          authToken: ${{ secrets.CACHIX_AUTH_TOKEN }}
+      - name: Check the flake
+        run: nix flake check --print-build-logs
+      - name: Build the package
+        run: nix build .#default --no-link --print-build-logs --option cores 4 --max-jobs 1

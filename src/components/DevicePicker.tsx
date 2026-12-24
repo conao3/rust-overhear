@@ -33,7 +33,9 @@ export function DevicePicker({ devices, selected, onChange }: Props) {
       }
       className="flex items-center gap-2"
     >
-      <Label className="text-xs whitespace-nowrap text-ink-muted">音源</Label>
+      <Label className="text-xs whitespace-nowrap text-ink-muted">
+        Audio source
+      </Label>
       <Button className="max-w-64 truncate rounded bg-white/10 px-2 py-1 text-sm outline-none data-[focus-visible]:ring-2 data-[focus-visible]:ring-accent data-[hovered]:bg-white/15">
         <SelectValue />
       </Button>
@@ -41,10 +43,10 @@ export function DevicePicker({ devices, selected, onChange }: Props) {
         <ListBox className="outline-none">
           <ListBoxItem
             id={DEFAULT_KEY}
-            textValue="既定のシンク"
+            textValue="Default sink"
             className="cursor-pointer rounded px-2 py-1.5 text-sm outline-none data-[focused]:bg-accent/25"
           >
-            既定のシンク (システム音声)
+            Default sink (system audio)
           </ListBoxItem>
           {devices.map((device) => (
             <ListBoxItem
@@ -61,11 +63,11 @@ export function DevicePicker({ devices, selected, onChange }: Props) {
                       : "rounded bg-purple-500/20 px-1 text-[10px] text-purple-300"
                   }
                 >
-                  {device.kind === "SINK" ? "再生" : "録音"}
+                  {device.kind === "SINK" ? "Output" : "Input"}
                 </span>
                 <span className="truncate">{device.description}</span>
                 {device.isDefault && (
-                  <span className="text-[10px] text-ink-muted">既定</span>
+                  <span className="text-[10px] text-ink-muted">Default</span>
                 )}
               </div>
             </ListBoxItem>

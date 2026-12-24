@@ -1,4 +1,4 @@
-PRETTIER_FILES := "src/**/*.{ts,tsx,css}" "scripts/**/*.mjs" "package.json" "tsconfig*.json" "vite.config.ts" "index.html" "caption.html" "README.md" "AGENTS.md" "scripts/README.md" ".github/workflows/*.yml"
+PRETTIER_FILES := "src/**/*.{ts,tsx,css}" "scripts/**/*.mjs" "package.json" "biome.json" "tsconfig*.json" "vite.config.ts" "index.html" "caption.html" "README.md" "AGENTS.md" "scripts/README.md" ".github/workflows/*.yml"
 
 .PHONY: install
 install:
@@ -27,6 +27,14 @@ test:
 	pnpm exec tsc --noEmit
 	pnpm test
 
+.PHONY: lint
+lint:
+	pnpm lint
+
+.PHONY: deny
+deny:
+	cargo deny check advisories licenses
+
 .PHONY: fmt
 fmt:
 	nix fmt
@@ -39,6 +47,7 @@ clean:
 .PHONY: ci
 ci:
 	prettier --check $(PRETTIER_FILES)
+	pnpm lint
 	pnpm test
 	pnpm build
 	cargo fmt --all --check

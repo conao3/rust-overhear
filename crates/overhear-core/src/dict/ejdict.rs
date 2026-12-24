@@ -35,17 +35,25 @@ pub struct EjDict {
 impl EjDict {
     pub fn from_env() -> Result<Self> {
         let path = std::env::var("EJDICT_PATH")
-            .context("EJDICT_PATH が未設定 (nix develop の外で実行していないか)")?;
+            .context("EJDICT_PATH is not set (run inside nix develop)")?;
         Self::open(path)
     }
 
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
         let path = path.as_ref();
-        let file =
-            File::open(path).with_context(|| format!("英和辞書を開けない: {}", path.display()))?;
-        let dictionary = Self::read(BufReader::new(file))
-            .with_context(|| format!("英和辞書を読めない: {}", path.display()))?;
-        tracing::info!(lemmas = dictionary.entries.len(), path = %path.display(), "英和辞書を読み込んだ");
+        let file = File::open(path).with_context(|| {
+            format!(
+                "failed to open the English-Japanese dictionary: {}",
+                path.display()
+            )
+        })?;
+        let dictionary = Self::read(BufReader::new(file)).with_context(|| {
+            format!(
+                "failed to read the English-Japanese dictionary: {}",
+                path.display()
+            )
+        })?;
+        tracing::info!(lemmas = dictionary.entries.len(), path = %path.display(), "loaded the English-Japanese dictionary");
         Ok(dictionary)
     }
 
@@ -85,7 +93,10 @@ impl EjDict {
                 (word, group.into_iter().flat_map(|(_, s)| s).collect())
             })
             .collect();
-        ensure!(!entries.is_empty(), "英和辞書が空");
+        ensure!(
+            !entries.is_empty(),
+            "the English-Japanese dictionary is empty"
+        );
         Ok(Self { entries })
     }
 
@@ -110,10 +121,10 @@ impl EjDict {
             });
             if let Some(reference) = without_leading_annotations(definition).strip_prefix('=') {
                 let target = reference.trim().to_lowercase();
-                if visited.insert(target.clone()) {
-                    if let Some(senses) = self.entries.get(&target) {
-                        pending.extend(senses.iter().rev());
-                    }
+                if visited.insert(target.clone())
+                    && let Some(senses) = self.entries.get(&target)
+                {
+                    pending.extend(senses.iter().rev());
                 }
             }
         }
@@ -204,7 +215,7 @@ impl Dictionary for EjDict {
     }
 
     fn display_name(&self) -> &str {
-        "ejdict-hand (英和)"
+        "ejdict-hand (English-Japanese)"
     }
 
     fn lookup(&self, surface: &str) -> Vec<DictEntry> {
@@ -263,13 +274,13 @@ mod tests {
     #[test]
     fn looks_up_a_plain_word() {
         let Some(d) = dict() else {
-            eprintln!("EJDICT_PATH が無いので skip");
+            eprintln!("EJDICT_PATH is not set; skipping");
             return;
         };
         let entries = d.lookup("hear");
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0].lemma, "hear");
-        assert!(entries[0].pos.is_none(), "英和は品詞を持たない");
+        assert!(entries[0].pos.is_none(), "EJDict has no part of speech");
         assert!(
             entries[0]
                 .senses

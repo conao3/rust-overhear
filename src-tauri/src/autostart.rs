@@ -123,36 +123,6 @@ pub fn enable(dir: &Path, exec: &str) -> Result<()> {
     atomic_write(&path, &content)
 }
 
-pub fn refresh(dir: &Path) -> Result<bool> {
-    let path = dir.join(FILE_NAME);
-    let current = match std::fs::read_to_string(&path) {
-        Ok(current) => current,
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(false),
-        Err(err) => return Err(err).with_context(|| format!("failed to read {}", path.display())),
-    };
-    let mut changed = false;
-    let lines: Vec<String> = current
-        .lines()
-        .map(|line| {
-            match line
-                .strip_prefix("Exec=")
-                .and_then(|exec| exec.strip_suffix(" --autostart"))
-            {
-                Some(exec) if !line.ends_with(AUTOSTART_ARGS) => {
-                    changed = true;
-                    format!("Exec={exec} {AUTOSTART_ARGS}")
-                }
-                _ => line.to_string(),
-            }
-        })
-        .collect();
-    if !changed {
-        return Ok(false);
-    }
-    atomic_write(&path, &(lines.join("\n") + "\n"))?;
-    Ok(true)
-}
-
 pub fn disable(dir: &Path) -> Result<()> {
     let path = dir.join(FILE_NAME);
     match std::fs::remove_file(&path) {
@@ -188,27 +158,5 @@ mod tests {
         let pct = super::entry("/opt/overhear%20bin").unwrap();
         assert!(pct.contains("\nExec=\"/opt/overhear%%20bin\" app start-app --autostart\n"));
         assert!(quote_exec_arg("/opt/bad\nline").is_err());
-    }
-
-    #[test]
-    fn refresh_rewrites_the_flat_autostart_flag() {
-        let dir = tempfile::TempDir::new().unwrap();
-        assert!(!refresh(dir.path()).unwrap());
-
-        let path = dir.path().join(FILE_NAME);
-        std::fs::write(
-            &path,
-            "[Desktop Entry]\nExec=/opt/overhear --autostart\nIcon=overhear\n",
-        )
-        .unwrap();
-        assert!(refresh(dir.path()).unwrap());
-        assert_eq!(
-            std::fs::read_to_string(&path).unwrap(),
-            "[Desktop Entry]\nExec=/opt/overhear app start-app --autostart\nIcon=overhear\n"
-        );
-        assert!(!refresh(dir.path()).unwrap());
-
-        enable(dir.path(), "overhear").unwrap();
-        assert!(!refresh(dir.path()).unwrap());
     }
 }

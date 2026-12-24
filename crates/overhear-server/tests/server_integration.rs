@@ -1,3 +1,5 @@
+#![allow(clippy::unwrap_used)]
+
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -10,7 +12,7 @@ use overhear_core::translate::TranslatorRegistry;
 use overhear_core::vocab::VocabStore;
 use overhear_core::{EngineChoice, Overhear, RuntimeConfig};
 use overhear_server::types::{
-    clamp_i64_to_i32, clamp_u32_to_i32, clamp_u64_to_i32, clamp_usize_to_i32,
+    Segment, clamp_i64_to_i32, clamp_u32_to_i32, clamp_usize_to_i32, ms_to_f64,
 };
 use overhear_server::{AppState, build_router, build_schema};
 use serde_json::{Value, json};
@@ -101,6 +103,8 @@ impl TestServer {
         let overhear = Overhear::start(config, services).unwrap();
         let schema = build_schema(Arc::clone(&overhear));
         let token_owned = token.map(str::to_string);
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
         let router = build_router(
             AppState {
                 schema,
@@ -108,10 +112,8 @@ impl TestServer {
                 token: token_owned.clone(),
             },
             graphiql,
+            addr.port(),
         );
-
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = listener.local_addr().unwrap();
         let handle = tokio::spawn(async move {
             let _ = axum::serve(listener, router).await;
         });
@@ -186,10 +188,10 @@ impl TestServer {
         self.overhear.push_audio(&[1_200i16; 16_000 * 4]);
         let deadline = Instant::now() + Duration::from_secs(3);
         while Instant::now() < deadline {
-            if let Some(seg) = self.overhear.segment(1) {
-                if seg.status == overhear_core::model::SegmentStatus::Final {
-                    return;
-                }
+            if let Some(seg) = self.overhear.segment(1)
+                && seg.status == overhear_core::model::SegmentStatus::Final
+            {
+                return;
             }
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
@@ -397,6 +399,116 @@ async fn http_auth_enforces_strict_bearer_token_and_allows_no_auth() {
     assert!(String::from_utf8_lossy(&html).contains("GraphiQL"));
 }
 
+/// Send `request_line` with exactly the given headers and return the response head.
+async fn send_head(srv: &TestServer, request_line: &str, headers: &[(&str, &str)]) -> String {
+    let mut stream = TcpStream::connect(srv.addr).await.unwrap();
+    let mut req = format!("{request_line} HTTP/1.1\r\n");
+    for (name, value) in headers {
+        req.push_str(&format!("{name}: {value}\r\n"));
+    }
+    req.push_str("\r\n");
+    stream.write_all(req.as_bytes()).await.unwrap();
+    let mut buf = Vec::new();
+    let mut chunk = [0u8; 1024];
+    while !buf.windows(4).any(|w| w == b"\r\n\r\n") {
+        let n = stream.read(&mut chunk).await.unwrap();
+        assert!(n > 0, "connection closed before the response head");
+        buf.extend_from_slice(&chunk[..n]);
+    }
+    String::from_utf8_lossy(&buf).to_ascii_lowercase()
+}
+
+#[tokio::test]
+async fn foreign_origins_and_hosts_are_rejected_on_every_route_without_auth() {
+    let srv = TestServer::start(None, true).await;
+    let host = srv.addr.to_string();
+    let localhost = format!("localhost:{}", srv.addr.port());
+    let own_origin = format!("http://{host}");
+    let websocket = [
+        ("Upgrade", "websocket"),
+        ("Connection", "Upgrade"),
+        ("Sec-WebSocket-Key", concat!("dGhlIHNhbXBs", "ZSBub25jZQ==")),
+        ("Sec-WebSocket-Version", "13"),
+        ("Sec-WebSocket-Protocol", "graphql-transport-ws"),
+    ];
+    let preflight = [
+        ("Access-Control-Request-Method", "POST"),
+        (
+            "Access-Control-Request-Headers",
+            "authorization,content-type",
+        ),
+    ];
+
+    for (request_line, extra, accepted) in [
+        ("GET /graphql", &websocket[..], "http/1.1 101"),
+        ("OPTIONS /graphql", &preflight[..], "http/1.1 200"),
+        ("GET /", &[], "http/1.1 200"),
+        ("GET /audio/1.wav", &[], "http/1.1 404"),
+    ] {
+        for (host, origin, allowed) in [
+            (host.as_str(), None, true),
+            (localhost.as_str(), Some("tauri://localhost"), true),
+            (host.as_str(), Some(own_origin.as_str()), true),
+            (host.as_str(), Some("https://evil.example"), false),
+            (host.as_str(), Some("null"), false),
+            ("evil.example", None, false),
+            ("127.0.0.1", None, false),
+        ] {
+            let mut headers = vec![("Host", host)];
+            headers.extend(origin.map(|origin| ("Origin", origin)));
+            headers.extend_from_slice(extra);
+            let head = send_head(&srv, request_line, &headers).await;
+            let expected = if allowed { accepted } else { "http/1.1 403" };
+            assert!(
+                head.starts_with(expected),
+                "{request_line} host={host} origin={origin:?}: {head}"
+            );
+            let allow_origin = head.contains("access-control-allow-origin:");
+            assert!(allowed || !allow_origin, "{head}");
+            if let Some(origin) = origin.filter(|_| allowed) {
+                assert!(
+                    head.contains(&format!("access-control-allow-origin: {origin}")),
+                    "{head}"
+                );
+            }
+        }
+    }
+
+    let preflight_head = send_head(
+        &srv,
+        "OPTIONS /graphql",
+        &[
+            ("Host", host.as_str()),
+            ("Origin", "http://localhost:1420"),
+            preflight[0],
+            preflight[1],
+        ],
+    )
+    .await;
+    assert!(
+        preflight_head.contains("access-control-allow-headers: authorization,content-type"),
+        "{preflight_head}"
+    );
+}
+
+#[tokio::test]
+async fn foreign_origins_cannot_run_mutations_without_auth() {
+    let srv = TestServer::start(None, false).await;
+    let body = r#"{"query":"mutation { setTargetLang(lang: \"en\") { targetLang } }"}"#;
+    let host = srv.addr.to_string();
+    let length = body.len().to_string();
+    let mut stream = TcpStream::connect(srv.addr).await.unwrap();
+    let req = format!(
+        "POST /graphql HTTP/1.1\r\nHost: {host}\r\nOrigin: https://evil.example\r\n\
+         Content-Type: application/json\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n{body}"
+    );
+    stream.write_all(req.as_bytes()).await.unwrap();
+    let mut resp = Vec::new();
+    stream.read_to_end(&mut resp).await.unwrap();
+    assert!(resp.starts_with(b"HTTP/1.1 403"));
+    assert_eq!(srv.overhear.target_lang(), "ja");
+}
+
 #[tokio::test]
 async fn audio_endpoint_covers_401_400_404_and_200_valid_wav() {
     let srv = TestServer::start(Some("tok-wav"), false).await;
@@ -500,6 +612,7 @@ async fn websocket_auth_and_live_subscriptions_work_end_to_end() {
         json!({ "enabled": false, "knownWords": 3000, "size": 90 })
     );
 
+    let receivers = srv.overhear.updates.receiver_count();
     ws.send_json(&json!({
         "id": "seg-1",
         "type": "subscribe",
@@ -508,6 +621,16 @@ async fn websocket_auth_and_live_subscriptions_work_end_to_end() {
         }
     }))
     .await;
+    // Updates are only broadcast to current subscribers, so wait until the server has registered
+    // this one before producing audio.
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while srv.overhear.updates.receiver_count() <= receivers {
+        assert!(
+            Instant::now() < deadline,
+            "segmentUpdates was not registered"
+        );
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
 
     srv.overhear.push_audio(&[1_200i16; 16_000 * 4]);
     let mut saw_final = false;
@@ -736,11 +859,48 @@ async fn queries_and_mutations_cover_vocab_preferences_keys_and_anki_errors() {
     assert_eq!(removed_twice["data"]["removeVocab"], false);
 }
 
+#[tokio::test]
+async fn millisecond_fields_stay_exact_beyond_the_int_range() {
+    let start_ms = i32::MAX as u64 + 10_000;
+    assert_eq!(ms_to_f64(start_ms), 2_147_493_647.0);
+
+    let segment = Segment::from(overhear_core::model::Segment {
+        id: 1,
+        start_ms,
+        end_ms: start_ms + 1,
+        status: overhear_core::model::SegmentStatus::Final,
+        source_text: String::new(),
+        tokens: Vec::new(),
+        translations: Vec::new(),
+        translation_error: None,
+        asr_engine: "mock".into(),
+    });
+    assert_eq!(segment.end_ms - segment.start_ms, 1.0);
+
+    let srv = TestServer::start(None, false).await;
+    let schema = srv
+        .graphql(
+            "{ segment: __type(name: \"Segment\") { fields { name type { ofType { name } } } } \
+               token: __type(name: \"Token\") { fields { name type { ofType { name } } } } \
+               state: __type(name: \"CaptureState\") { fields { name type { ofType { name } } } } }",
+            json!({}),
+        )
+        .await;
+    for (kind, field) in [
+        ("segment", "startMs"),
+        ("segment", "endMs"),
+        ("token", "startMs"),
+        ("state", "capturedMs"),
+        ("state", "bufferedMs"),
+    ] {
+        let fields = schema["data"][kind]["fields"].as_array().unwrap();
+        let found = fields.iter().find(|f| f["name"] == field).unwrap();
+        assert_eq!(found["type"]["ofType"]["name"], "Float", "{kind}.{field}");
+    }
+}
+
 #[test]
 fn i32_clamp_helpers_saturate_without_wrapping_negative() {
-    assert_eq!(clamp_u64_to_i32(0), 0);
-    assert_eq!(clamp_u64_to_i32(i32::MAX as u64 + 10_000), i32::MAX);
-    assert_eq!(clamp_u64_to_i32(u64::MAX), i32::MAX);
     assert_eq!(clamp_usize_to_i32(usize::MAX), i32::MAX);
     assert_eq!(clamp_u32_to_i32(u32::MAX), i32::MAX);
     assert_eq!(clamp_i64_to_i32(-50), 0);

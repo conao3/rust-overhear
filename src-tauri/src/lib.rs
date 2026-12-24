@@ -16,6 +16,7 @@ mod server;
 mod single_instance;
 
 use anyhow::{Context, Result};
+use overhear_core::sync::MutexExt;
 use tauri::menu::{CheckMenuItem, Menu, MenuItem};
 use tauri::tray::TrayIconBuilder;
 use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
@@ -32,7 +33,7 @@ const CAPTION_BOTTOM_MARGIN: f64 = 64.0;
 /// Create the always-on-top borderless caption overlay window.
 fn build_caption_window(app: &AppHandle, script: &str) -> Result<WebviewWindow> {
     let window = WebviewWindowBuilder::new(app, "caption", WebviewUrl::App("caption.html".into()))
-        .title("overhear - 字幕")
+        .title("overhear - Captions")
         .inner_size(960.0, CAPTION_HEIGHT)
         .decorations(false)
         .always_on_top(true)
@@ -54,7 +55,7 @@ fn build_caption_window(app: &AppHandle, script: &str) -> Result<WebviewWindow> 
         ));
     }
     if let Err(err) = window.restore_state(window_state_flags()) {
-        tracing::warn!(%err, "字幕バーの位置を戻せなかった");
+        tracing::warn!(%err, "failed to restore the caption bar position");
     }
     window.show()?;
     save_window_state_on_change(&window);
@@ -95,7 +96,7 @@ fn save_window_state_on_change(window: &WebviewWindow) {
             let main_app = app.clone();
             let _ = app.run_on_main_thread(move || {
                 if let Err(err) = main_app.save_window_state(window_state_flags()) {
-                    tracing::warn!(%err, "ウィンドウの位置を保存できなかった");
+                    tracing::warn!(%err, "failed to save the window position");
                 }
             });
         });
@@ -123,8 +124,7 @@ fn toggle_window(app: &AppHandle, label: &str) {
             None if label == "caption" => {
                 let script = handle
                     .state::<std::sync::Mutex<server::Announce>>()
-                    .lock()
-                    .unwrap()
+                    .lock_recover()
                     .init_script();
                 match build_caption_window(&handle, &script) {
                     Ok(_) => {
@@ -132,10 +132,10 @@ fn toggle_window(app: &AppHandle, label: &str) {
                             .state::<caption_visibility::CaptionVisibility>()
                             .save(true)
                         {
-                            tracing::warn!(%err, "字幕バーの表示状態を保存できなかった");
+                            tracing::warn!(%err, "failed to save the caption bar visibility");
                         }
                     }
-                    Err(err) => tracing::warn!(%err, "字幕バーを表示できなかった"),
+                    Err(err) => tracing::warn!(%err, "failed to show the caption bar"),
                 }
                 return;
             }
@@ -159,16 +159,16 @@ fn toggle_window(app: &AppHandle, label: &str) {
         });
         match result {
             Ok(visible) => {
-                if let Some(state) = caption {
-                    if let Err(err) = state.save(visible) {
-                        tracing::warn!(%err, "字幕バーの表示状態を保存できなかった");
-                    }
+                if let Some(state) = caption
+                    && let Err(err) = state.save(visible)
+                {
+                    tracing::warn!(%err, "failed to save the caption bar visibility");
                 }
             }
-            Err(err) => tracing::warn!(%err, %label, "ウィンドウの表示を切り替えられなかった"),
+            Err(err) => tracing::warn!(%err, %label, "failed to toggle the window"),
         }
     }) {
-        tracing::warn!(%err, "ウィンドウの表示切替を実行できなかった");
+        tracing::warn!(%err, "failed to schedule the window toggle");
     }
 }
 
@@ -176,26 +176,21 @@ fn build_tray(app: &AppHandle) -> Result<()> {
     let toggle_caption = MenuItem::with_id(
         app,
         "toggle_caption",
-        "字幕バーの表示切替",
+        "Toggle Caption Bar",
         true,
         None::<&str>,
     )?;
-    let open_studio = MenuItem::with_id(app, "open_studio", "スタジオを開く", true, None::<&str>)?;
+    let open_studio = MenuItem::with_id(app, "open_studio", "Open Studio", true, None::<&str>)?;
     let autostart_dir = autostart::autostart_dir()?;
-    match autostart::refresh(&autostart_dir) {
-        Ok(true) => tracing::info!("自動起動の desktop entry を新しい引数の形に書き換えた"),
-        Ok(false) => {}
-        Err(err) => tracing::warn!(%err, "自動起動の desktop entry を確かめられなかった"),
-    }
     let launch_at_login = CheckMenuItem::with_id(
         app,
         "launch_at_login",
-        "ログイン時に起動",
+        "Launch at Login",
         true,
         autostart::is_enabled(&autostart_dir),
         None::<&str>,
     )?;
-    let quit = MenuItem::with_id(app, "quit", "終了", true, None::<&str>)?;
+    let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
     let menu = Menu::with_items(
         app,
         &[&toggle_caption, &open_studio, &launch_at_login, &quit],
@@ -205,7 +200,7 @@ fn build_tray(app: &AppHandle) -> Result<()> {
         .icon(
             app.default_window_icon()
                 .cloned()
-                .context("トレイ用アイコン")?,
+                .context("tray icon is missing")?,
         )
         .tooltip("overhear")
         .menu(&menu)
@@ -226,7 +221,7 @@ fn build_tray(app: &AppHandle) -> Result<()> {
                         .and_then(|exec| autostart::enable(&autostart_dir, &exec))
                 };
                 if let Err(err) = result {
-                    tracing::warn!(%err, "自動起動を切り替えられなかった");
+                    tracing::warn!(%err, "failed to toggle autostart");
                 }
                 let _ = launch_at_login.set_checked(autostart::is_enabled(&autostart_dir));
             }
@@ -269,7 +264,7 @@ fn run(from_autostart: bool) {
     // Secondary launches exit after signaling the running primary instance to focus Studio.
     let listener = match single_instance::acquire() {
         Ok(single_instance::Instance::Secondary) => {
-            tracing::info!("overhear は既に動いているので、そちらのスタジオを出して終わる");
+            tracing::info!("overhear is already running; showing its Studio window and exiting");
             return;
         }
         Ok(single_instance::Instance::Primary { lock, listener }) => {
@@ -278,7 +273,7 @@ fn run(from_autostart: bool) {
             Some(listener)
         }
         Err(err) => {
-            tracing::warn!(%err, "二重起動の確認ができないので、確認せずに起動する");
+            tracing::warn!(%err, "could not check for a running instance; starting anyway");
             None
         }
     };
@@ -319,11 +314,11 @@ fn run(from_autostart: bool) {
             // Continue startup even if another app holds the shortcut; the tray menu still works.
             for shortcut in [caption_shortcut, studio_shortcut] {
                 if let Err(err) = app.global_shortcut().register(shortcut) {
-                    tracing::warn!(%err, ?shortcut, "グローバルホットキーを登録できなかった");
+                    tracing::warn!(%err, ?shortcut, "failed to register a global shortcut");
                 }
             }
             let (supervisor, announce) = server::Supervisor::start()?;
-            tracing::info!(endpoint = %announce.graphql_url, "overhear-server に接続する");
+            tracing::info!(endpoint = %announce.graphql_url, "connecting to overhear-server");
             let handle = app.handle();
             let script = announce.init_script();
             let visibility =
@@ -347,14 +342,12 @@ fn run(from_autostart: bool) {
                     let script = announce.reconnect_script();
                     *reload_handle
                         .state::<std::sync::Mutex<server::Announce>>()
-                        .lock()
-                        .unwrap() = announce.clone();
+                        .lock_recover() = announce.clone();
                     for label in ["caption", "main"] {
-                        if let Some(window) = reload_handle.get_webview_window(label) {
-                            if let Err(err) = window.eval(&script) {
+                        if let Some(window) = reload_handle.get_webview_window(label)
+                            && let Err(err) = window.eval(&script) {
                                 tracing::warn!(%err, label, "failed to reconnect window");
                             }
-                        }
                     }
                 },
                 move |reason| {
@@ -374,7 +367,7 @@ fn run(from_autostart: bool) {
             Ok(())
         })
         .build(tauri::generate_context!())
-        .expect("Tauri アプリの起動に失敗した")
+        .expect("failed to start the Tauri app")
         .run(|app, event| {
             if let tauri::RunEvent::Exit = event {
                 app.state::<std::sync::Arc<server::Supervisor>>().stop();

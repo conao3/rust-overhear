@@ -8,12 +8,13 @@ use std::sync::Arc;
 use async_graphql::{Context, ID, Object, Schema, Subscription};
 use futures_util::{Stream, StreamExt};
 use overhear_core::Overhear;
+use overhear_core::sync::MutexExt;
 use tokio_stream::wrappers::{BroadcastStream, WatchStream};
 
 use crate::types::{
     AnkiExportFailure, AnkiExportResult, ApiKeyState, AudioDevice, CaptureState, DictEntry,
     Preferences, RubySettings, Segment, TranslationEngineInfo, VocabItem, clamp_i64_to_i32,
-    clamp_u32_to_i32, clamp_u64_to_i32, clamp_usize_to_i32,
+    clamp_u32_to_i32, clamp_usize_to_i32, ms_to_f64,
 };
 
 pub type OverhearSchema = Schema<QueryRoot, MutationRoot, SubscriptionRoot>;
@@ -23,16 +24,10 @@ fn engine(ctx: &Context<'_>) -> Arc<Overhear> {
 }
 
 fn capture_state(overhear: &Overhear) -> CaptureState {
-    let (captured_ms, buffered_ms) = overhear
-        .ring
-        .lock()
-        .map(|r| {
-            (
-                clamp_u64_to_i32(r.total_ms()),
-                clamp_u64_to_i32(r.buffered_ms()),
-            )
-        })
-        .unwrap_or((0, 0));
+    let (captured_ms, buffered_ms) = {
+        let ring = overhear.ring.lock_recover();
+        (ms_to_f64(ring.total_ms()), ms_to_f64(ring.buffered_ms()))
+    };
     CaptureState {
         running: overhear.is_capturing(),
         sample_rate: clamp_u32_to_i32(overhear.config.sample_rate),
@@ -277,7 +272,7 @@ impl MutationRoot {
     ) -> async_graphql::Result<Preferences> {
         if !API_KEY_ENGINES.contains(&engine_id.as_str()) {
             return Err(async_graphql::Error::new(format!(
-                "{} は API キーを使わない",
+                "{} does not use an API key",
                 engine_id.as_str()
             )));
         }
@@ -373,7 +368,7 @@ impl MutationRoot {
     ) -> async_graphql::Result<bool> {
         let id = segment_id
             .parse::<u64>()
-            .map_err(|_| async_graphql::Error::new("segmentId が数値でない"))?;
+            .map_err(|_| async_graphql::Error::new("segmentId must be a valid integer"))?;
         engine(ctx).request_translation(id);
         Ok(true)
     }

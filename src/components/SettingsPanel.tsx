@@ -33,13 +33,13 @@ import { RubyControls } from "./RubyControls";
 import type { Preferences } from "../lib/types";
 
 const LANGUAGES = [
-  { id: "ja", label: "日本語" },
-  { id: "en", label: "英語" },
-  { id: "zh", label: "中国語" },
-  { id: "ko", label: "韓国語" },
-  { id: "es", label: "スペイン語" },
-  { id: "fr", label: "フランス語" },
-  { id: "de", label: "ドイツ語" },
+  { id: "ja", label: "Japanese" },
+  { id: "en", label: "English" },
+  { id: "zh", label: "Chinese" },
+  { id: "ko", label: "Korean" },
+  { id: "es", label: "Spanish" },
+  { id: "fr", label: "French" },
+  { id: "de", label: "German" },
 ];
 
 const ENGINE_NAMES: Record<string, string> = {
@@ -116,7 +116,9 @@ function ApiKeyRow({
           {ENGINE_NAMES[engineId] ?? engineId}
         </Label>
         <Input
-          placeholder={configured ? "設定済み (入れ直すと上書き)" : "API キー"}
+          placeholder={
+            configured ? "Saved (enter a new key to replace it)" : "API key"
+          }
           className="min-w-0 flex-1 rounded bg-white/5 px-2 py-1 text-sm outline-none ring-1 ring-white/10 data-[focused]:ring-accent"
         />
       </TextField>
@@ -126,7 +128,7 @@ function ApiKeyRow({
           isDisabled={saving || draft.trim() === ""}
           onPress={() => void onSave(engineId, draft).then(() => setDraft(""))}
         >
-          保存
+          Save
         </Button>
         {configured && (
           <Button
@@ -134,7 +136,7 @@ function ApiKeyRow({
             isDisabled={saving}
             onPress={() => void onSave(engineId, null)}
           >
-            消す
+            Delete
           </Button>
         )}
         <span
@@ -144,7 +146,7 @@ function ApiKeyRow({
               : "text-xs text-ink-muted/70"
           }
         >
-          {configured ? "設定済み" : "未設定"}
+          {configured ? "Saved" : "Not set"}
         </span>
       </div>
     </div>
@@ -180,14 +182,14 @@ export function SettingsPanel() {
     return stopPolling;
   }, [startingRefinement, startPolling, stopPolling]);
   if (!prefs) {
-    return <p className="text-sm text-ink-muted">読み込み中…</p>;
+    return <p className="text-sm text-ink-muted">Loading…</p>;
   }
 
   const models: Choice[] = prefs.ollamaModels.map((m) => ({ id: m, label: m }));
   if (!models.some((m) => m.id === prefs.ollamaModel)) {
     models.unshift({
       id: prefs.ollamaModel,
-      label: `${prefs.ollamaModel} (pull されていない)`,
+      label: `${prefs.ollamaModel} (not pulled)`,
     });
   }
 
@@ -197,12 +199,12 @@ export function SettingsPanel() {
       await setApiKey({ variables: { engineId, key } });
       setMessage(
         key === null
-          ? `${ENGINE_NAMES[engineId]} のキーを消した`
-          : `${ENGINE_NAMES[engineId]} のキーを保存した`,
+          ? `Deleted the ${ENGINE_NAMES[engineId]} key`
+          : `Saved the ${ENGINE_NAMES[engineId]} key`,
       );
     } catch (err) {
       setMessage(
-        `保存できなかった (${err instanceof Error ? err.message : String(err)})`,
+        `Could not save the key (${err instanceof Error ? err.message : String(err)})`,
       );
     }
   };
@@ -211,7 +213,7 @@ export function SettingsPanel() {
     <div className="flex flex-col gap-6">
       <RubyControls />
       <section className="flex flex-col gap-3">
-        <h2 className="text-sm font-semibold">音声認識</h2>
+        <h2 className="text-sm font-semibold">Speech recognition</h2>
         <Switch
           isSelected={prefs.refinementEnabled}
           isDisabled={savingRefinement || !prefs.refinementAvailable}
@@ -226,62 +228,62 @@ export function SettingsPanel() {
           <span className="flex h-5 w-9 shrink-0 items-center rounded-full bg-white/20 p-0.5 group-data-[selected]:bg-accent group-data-[focus-visible]:ring-2 group-data-[focus-visible]:ring-accent group-data-[focus-visible]:ring-offset-2 group-data-[focus-visible]:ring-offset-surface">
             <span className="h-4 w-4 rounded-full bg-white group-data-[selected]:translate-x-4" />
           </span>
-          字幕の精度補正
+          Refine subtitles
           <span className="text-xs text-ink-muted">
-            {prefs.refinementEnabled ? "オン" : "オフ"}
+            {prefs.refinementEnabled ? "On" : "Off"}
           </span>
         </Switch>
         <p
           id="refinement-description"
           className="text-xs leading-relaxed text-ink-muted"
         >
-          発話後に音声をもう一度解析して、字幕の単語や句読点を補正します。
-          オンにするとCPU使用量が増えます。オフでも即時字幕/辞書/聞き直しは使えます。
-          設定は次回の起動にも引き継がれます。
+          Analyzes the audio again after each utterance to correct words and
+          punctuation. This uses more CPU. Live subtitles, the dictionary, and
+          replay work without it. The setting is kept for the next launch.
         </p>
         {startingRefinement && (
           <p role="status" className="text-xs text-ink-muted">
-            補正用のモデルを読み込み中…
+            Loading the refinement model…
           </p>
         )}
         {!prefs.refinementAvailable && (
           <p className="text-xs text-ink-muted">
-            この起動設定では精度補正を利用できません。
+            Refinement is unavailable with the current launch options.
           </p>
         )}
         {(refinementMutationError || prefs.refinementError) && (
           <p role="alert" className="text-xs text-amber-300">
-            精度補正を変更/実行できませんでした:{" "}
+            Could not change or run refinement:{" "}
             {refinementMutationError?.message ?? prefs.refinementError}
           </p>
         )}
       </section>
       <section className="flex flex-col gap-3">
-        <h2 className="text-sm font-semibold">翻訳</h2>
+        <h2 className="text-sm font-semibold">Translation</h2>
         <Picker
-          label="訳す先の言語"
+          label="Target language"
           choices={LANGUAGES}
           selected={prefs.targetLang}
           onChange={(lang) => void setTargetLang({ variables: { lang } })}
         />
         <Picker
-          label="Ollama のモデル"
+          label="Ollama model"
           choices={models}
           selected={prefs.ollamaModel}
           onChange={(model) => void setOllamaModel({ variables: { model } })}
         />
         {prefs.ollamaModels.length === 0 && (
           <p className="text-xs text-ink-muted">
-            Ollama に繋がらない。`ollama serve` を起動し、モデルを pull する
+            Could not reach Ollama. Start `ollama serve` and pull a model.
           </p>
         )}
       </section>
 
       <section className="flex flex-col gap-3">
-        <h2 className="text-sm font-semibold">外部翻訳の API キー</h2>
+        <h2 className="text-sm font-semibold">Cloud translation API keys</h2>
         <p className="text-xs text-ink-muted">
-          キーは Secret Service (gnome-keyring 等)
-          に保存する。これらのエンジンは字幕の本文を外部へ送る。
+          Keys are stored in Secret Service (such as gnome-keyring). These
+          engines send subtitle text to an external service.
         </p>
         {prefs.apiKeys.map((k) => (
           <ApiKeyRow

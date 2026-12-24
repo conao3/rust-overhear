@@ -187,7 +187,7 @@ export function App() {
         setPlayError(
           err instanceof AudioUnavailableError
             ? err.message
-            : `再生できなかった (${err instanceof Error ? err.message : String(err)})`,
+            : `Could not play the audio (${err instanceof Error ? err.message : String(err)})`,
         );
       } finally {
         if (objectUrl) URL.revokeObjectURL(objectUrl);
@@ -249,7 +249,7 @@ export function App() {
       }
     } catch (err) {
       setVocabMessage(
-        `読み込めなかった (${err instanceof Error ? err.message : String(err)})`,
+        `Could not load more words (${err instanceof Error ? err.message : String(err)})`,
       );
     } finally {
       setLoadingMoreVocab(false);
@@ -302,10 +302,10 @@ export function App() {
         await refreshVocab();
         const saved = (res.data as { saveVocab?: VocabItem } | null | undefined)
           ?.saveVocab;
-        setVocabMessage(saved ? `「${saved.lemma}」を語彙に保存した` : null);
+        setVocabMessage(saved ? `Saved "${saved.lemma}" to vocabulary` : null);
       } catch (err) {
         setVocabMessage(
-          `保存できなかった (${err instanceof Error ? err.message : String(err)})`,
+          `Could not save the word (${err instanceof Error ? err.message : String(err)})`,
         );
         throw err;
       }
@@ -325,12 +325,12 @@ export function App() {
         if (!result) return;
         setVocabMessage(
           result.failures.length > 0
-            ? `${result.exported.length} 件を書き出し、${result.failures.length} 件が失敗: ${result.failures[0].reason}`
-            : `${result.exported.length} 件を Anki へ書き出した`,
+            ? `Exported ${result.exported.length}, failed ${result.failures.length}: ${result.failures[0].reason}`
+            : `Exported ${result.exported.length} to Anki`,
         );
       } catch (err) {
         setVocabMessage(
-          `書き出せなかった (${err instanceof Error ? err.message : String(err)})`,
+          `Could not export to Anki (${err instanceof Error ? err.message : String(err)})`,
         );
       }
     },
@@ -350,14 +350,16 @@ export function App() {
                   className={`h-1.5 w-1.5 rounded-full ${captureState.running ? "bg-accent" : "bg-amber-400"}`}
                 />
                 {captureState.running
-                  ? "音声を取得中"
-                  : "音声に再接続しています…"}
+                  ? "Capturing audio"
+                  : "Reconnecting to audio…"}
               </span>
             ) : (
-              "接続中…"
+              "Connecting…"
             )}
             {captureState && captureState.translationBacklog > 0 && (
-              <span>翻訳待ち {captureState.translationBacklog} 件</span>
+              <span>
+                Translations queued: {captureState.translationBacklog}
+              </span>
             )}
           </p>
         </div>
@@ -402,11 +404,11 @@ export function App() {
       )}
 
       <Tabs className="flex min-h-0 flex-1 flex-col gap-3">
-        <TabList aria-label="表示の切り替え" className="flex gap-1">
+        <TabList aria-label="Studio views" className="flex gap-1">
           {[
-            { id: "history", label: `履歴 (${history.length})` },
-            { id: "vocab", label: `語彙 (${vocabCount})` },
-            { id: "settings", label: "設定" },
+            { id: "history", label: `History (${history.length})` },
+            { id: "vocab", label: `Vocabulary (${vocabCount})` },
+            { id: "settings", label: "Settings" },
           ].map((tab) => (
             <Tab
               key={tab.id}
@@ -424,9 +426,9 @@ export function App() {
         >
           {captureState && (
             <p className="mb-3 text-xs leading-relaxed text-ink-muted">
-              各行の「聞き直す」から音声を再生できます。 音声は最大
-              {formatDuration(captureState.ringSeconds * 1000)}
-              間保持され、古いものから自動で削除されます。
+              Use Replay on a row to hear it again. Audio is kept for up to{" "}
+              {formatDuration(captureState.ringSeconds * 1000)}, and the oldest
+              audio is deleted first.
             </p>
           )}
           <div className="mb-3 flex flex-wrap items-center gap-2">
@@ -442,7 +444,8 @@ export function App() {
               onChange={(event) => setHistorySearch(event.currentTarget.value)}
             />
             <span role="status" className="text-xs text-ink-muted">
-              {historySearch.trim() && visibleHistory.length + " matching rows"}
+              {historySearch.trim() &&
+                `${visibleHistory.length} ${visibleHistory.length === 1 ? "matching row" : "matching rows"}`}
             </span>
           </div>
           <SegmentHistory
@@ -492,27 +495,28 @@ export function App() {
           {captureState && (
             <details className="mt-6 border-t border-white/10 pt-4 text-xs text-ink-muted">
               <summary className="w-fit cursor-pointer rounded outline-none focus-visible:ring-2 focus-visible:ring-accent">
-                動作情報
+                Runtime details
               </summary>
               <dl className="mt-3 grid grid-cols-[auto_1fr] gap-x-6 gap-y-2">
-                <dt>音声認識</dt>
+                <dt>Speech recognition</dt>
                 <dd>{captureState.asrEngine}</dd>
                 {captureState.refiner && (
                   <>
-                    <dt>認識結果の補正</dt>
+                    <dt>Refinement</dt>
                     <dd>{captureState.refiner}</dd>
                   </>
                 )}
-                <dt>サンプルレート</dt>
+                <dt>Sample rate</dt>
                 <dd>{captureState.sampleRate.toLocaleString()} Hz</dd>
-                <dt>音声の保持期間</dt>
-                <dd>最大{formatDuration(captureState.ringSeconds * 1000)}</dd>
+                <dt>Audio retention</dt>
+                <dd>Up to {formatDuration(captureState.ringSeconds * 1000)}</dd>
               </dl>
             </details>
           )}
         </TabPanel>
       </Tabs>
 
+      {/* biome-ignore lint/a11y/useMediaCaption: the clip replays a line whose text is already on screen */}
       <audio ref={audioRef} hidden />
     </div>
   );

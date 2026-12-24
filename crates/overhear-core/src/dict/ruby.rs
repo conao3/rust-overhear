@@ -1,6 +1,8 @@
 use std::collections::HashMap;
 use std::sync::{LazyLock, Mutex};
 
+use crate::sync::MutexExt;
+
 use super::{DictionaryRegistry, is_japanese, normalize_surface};
 
 static FREQUENCIES: LazyLock<HashMap<&'static str, i32>> = LazyLock::new(|| {
@@ -30,7 +32,7 @@ impl RubyCache {
         if !word.chars().any(|c| c.is_ascii_alphabetic()) || word.len() > 128 {
             return None;
         }
-        let mut cache = self.0.lock().expect("ruby cache lock poisoned");
+        let mut cache = self.0.lock_recover();
         if let Some(ruby) = cache.get(&word) {
             return ruby.clone();
         }

@@ -11,10 +11,14 @@ pub struct IpaDict {
 
 impl IpaDict {
     pub fn from_env() -> Result<Self> {
-        let path = std::env::var("IPA_US_PATH").context("IPA_US_PATH が未設定")?;
-        let file = File::open(&path).with_context(|| format!("発音辞書を開けない: {path}"))?;
+        let path = std::env::var("IPA_US_PATH").context("IPA_US_PATH is not set")?;
+        let file = File::open(&path)
+            .with_context(|| format!("failed to open the pronunciation dictionary: {path}"))?;
         let dict = Self::read(BufReader::new(file))?;
-        tracing::info!(lemmas = dict.entries.len(), "米語の発音辞書を読み込んだ");
+        tracing::info!(
+            lemmas = dict.entries.len(),
+            "loaded the American English pronunciation dictionary"
+        );
         Ok(dict)
     }
 
@@ -31,7 +35,7 @@ impl IpaDict {
                 entries.insert(word, ipa.to_owned());
             }
         }
-        ensure!(!entries.is_empty(), "発音辞書が空");
+        ensure!(!entries.is_empty(), "the pronunciation dictionary is empty");
         Ok(Self { entries })
     }
 

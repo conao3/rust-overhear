@@ -59,7 +59,7 @@ struct AprilConfig {
     flags: c_int,
 }
 
-extern "C" {
+unsafe extern "C" {
     static mut g_loglevel: c_int;
     fn aam_api_init(version: c_int);
     fn aam_create_model(model_path: *const c_char) -> *mut c_void;
@@ -127,14 +127,18 @@ unsafe fn collect_tokens(count: usize, tokens: *const AprilToken) -> Vec<AsrToke
     if count == 0 || tokens.is_null() {
         return Vec::new();
     }
-    let slice = std::slice::from_raw_parts(tokens, count);
+    // SAFETY: the caller guarantees `count` valid elements.
+    let slice = unsafe { std::slice::from_raw_parts(tokens, count) };
     slice
         .iter()
         .map(|t| {
             let raw = if t.token.is_null() {
                 String::new()
             } else {
-                CStr::from_ptr(t.token).to_string_lossy().into_owned()
+                // SAFETY: april passes NUL-terminated strings that live through the callback.
+                unsafe { CStr::from_ptr(t.token) }
+                    .to_string_lossy()
+                    .into_owned()
             };
             let surface = raw.trim().to_string();
             AsrToken {
@@ -165,14 +169,14 @@ impl AprilRecognizer {
     /// Load the model specified by `APRIL_MODEL_PATH`.
     pub fn from_env(tx: UnboundedSender<AsrEvent>) -> Result<Self> {
         let path = std::env::var("APRIL_MODEL_PATH")
-            .context("APRIL_MODEL_PATH が未設定 (nix develop の外で実行していないか)")?;
+            .context("APRIL_MODEL_PATH is not set (run inside nix develop)")?;
         Self::new(path, tx)
     }
 
     pub fn new(model_path: impl AsRef<Path>, tx: UnboundedSender<AsrEvent>) -> Result<Self> {
         let path = model_path.as_ref();
         if !path.exists() {
-            return Err(anyhow!("april のモデルが見つからない: {}", path.display()));
+            return Err(anyhow!("april model not found: {}", path.display()));
         }
         API_INIT.call_once(|| unsafe {
             aam_api_init(APRIL_VERSION);
@@ -180,11 +184,11 @@ impl AprilRecognizer {
         });
 
         let c_path = CString::new(path.to_string_lossy().as_bytes())
-            .context("モデルパスに NUL が含まれている")?;
+            .context("the model path contains a NUL byte")?;
         let model = unsafe { aam_create_model(c_path.as_ptr()) };
         if model.is_null() {
             return Err(anyhow!(
-                "april のモデル読み込みに失敗した: {}",
+                "failed to load the april model: {}",
                 path.display()
             ));
         }
@@ -206,10 +210,10 @@ impl AprilRecognizer {
                 drop(Box::from_raw(userdata));
                 aam_free(model);
             }
-            return Err(anyhow!("april のセッション生成に失敗した"));
+            return Err(anyhow!("failed to create an april session"));
         }
 
-        tracing::info!(sample_rate, model = %path.display(), "april-asr を初期化した");
+        tracing::info!(sample_rate, model = %path.display(), "initialized april-asr");
         Ok(Self {
             model,
             session,

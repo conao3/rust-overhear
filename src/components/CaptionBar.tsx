@@ -51,7 +51,7 @@ export function CaptionBar({
   if (!displayed) {
     return (
       <div className="flex h-32 items-center justify-center text-ink-muted">
-        音声を待っている…
+        Waiting for audio…
       </div>
     );
   }
@@ -68,7 +68,7 @@ export function CaptionBar({
               : "rounded bg-white/10 px-1.5 py-0.5 animate-pulse"
           }
         >
-          {displayed.status === "FINAL" ? "確定" : "認識中"}
+          {displayed.status === "FINAL" ? "Final" : "Listening"}
         </span>
         <span>{formatMs(displayed.startMs)}</span>
       </div>
@@ -87,8 +87,8 @@ export function CaptionBar({
           {translation.text}
           {translation.fallbackFrom && (
             <span className="ml-2 text-xs">
-              ({translation.fallbackFrom} が使えず {translation.engineId}{" "}
-              で代替)
+              ({translation.fallbackFrom} was unavailable; used{" "}
+              {translation.engineId})
             </span>
           )}
         </p>

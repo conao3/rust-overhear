@@ -87,7 +87,7 @@ export const SegmentWords = memo(function SegmentWords({
                   : undefined
               }
               className="rounded px-0.5 outline-none transition-colors focus-visible:ring-2 focus-visible:ring-accent hover:bg-accent/25 active:bg-accent/40"
-              aria-label={`${words[i]} を調べる`}
+              aria-label={`Look up ${words[i]}`}
               aria-haspopup="dialog"
               aria-expanded={isSelected}
               aria-controls={isSelected ? dialogId : undefined}
@@ -105,6 +105,7 @@ export const SegmentWords = memo(function SegmentWords({
               {(settings?.enabled ?? true) ? (
                 <ruby>
                   <span className="word-surface">{words[i]}</span>
+                  {/* biome-ignore lint/a11y/noAriaHiddenOnFocusable: rt is not focusable */}
                   <rt aria-hidden="true" title={ruby?.text ?? undefined}>
                     {ruby?.text}
                   </rt>

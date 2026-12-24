@@ -6,6 +6,9 @@ license.workspace = true
 repository.workspace = true
 description = "GraphQL server for overhear"
 
+[lints]
+workspace = true
+
 [features]
 default = ["april"]
 april = ["overhear-core/april"]

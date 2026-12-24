@@ -72,10 +72,10 @@ try {
           try {
             writeSync(
               output,
-              JSON.stringify({
+              `${JSON.stringify({
                 t: performance.now() - start,
                 ...result.data.segmentUpdates,
-              }) + "\n",
+              })}\n`,
             );
             count += 1;
           } catch (error) {

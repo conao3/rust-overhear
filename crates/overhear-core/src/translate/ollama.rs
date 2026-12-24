@@ -9,6 +9,8 @@ use anyhow::Context as _;
 use async_trait::async_trait;
 use serde::Deserialize;
 
+use crate::sync::RwLockExt;
+
 use super::{
     Availability, TranslateError, TranslateRequest, Translator, TranslatorCapabilities,
     language_name,
@@ -59,7 +61,7 @@ impl OllamaTranslator {
         let num_thread =
             match std::env::var("OVERHEAR_OLLAMA_NUM_THREAD") {
                 Ok(value) => Some(value.parse::<u32>().with_context(|| {
-                    format!("OVERHEAR_OLLAMA_NUM_THREAD が数値でない: {value}")
+                    format!("OVERHEAR_OLLAMA_NUM_THREAD is not a number: {value}")
                 })?),
                 Err(_) => None,
             };
@@ -99,14 +101,11 @@ impl OllamaTranslator {
     }
 
     pub fn model(&self) -> String {
-        self.model.read().map(|m| m.clone()).unwrap_or_default()
+        self.model.read_recover().clone()
     }
 
     pub fn set_model(&self, model: &str) -> anyhow::Result<()> {
-        let mut current = self
-            .model
-            .write()
-            .map_err(|_| anyhow::anyhow!("lock poisoned"))?;
+        let mut current = self.model.write_recover();
         *current = model.to_string();
         Ok(())
     }
@@ -120,7 +119,7 @@ impl OllamaTranslator {
             .send()
             .await
             .map_err(|e| anyhow::anyhow!(e.without_url().to_string()))
-            .with_context(|| format!("{} に接続できない", self.endpoint))?
+            .with_context(|| format!("could not connect to {}", self.endpoint))?
             .error_for_status()
             .map_err(|e| anyhow::anyhow!(e.without_url().to_string()))?
             .json()
@@ -180,7 +179,7 @@ impl Translator for OllamaTranslator {
     }
 
     fn display_name(&self) -> &str {
-        "Ollama (ローカル)"
+        "Ollama (local)"
     }
 
     fn capabilities(&self) -> TranslatorCapabilities {
@@ -195,7 +194,7 @@ impl Translator for OllamaTranslator {
         let model = self.model();
         match self.installed_models().await {
             Ok(models) if models.iter().any(|m| model_matches(m, &model)) => Availability::ok(),
-            Ok(_) => Availability::unavailable(format!("モデル {model} が pull されていない")),
+            Ok(_) => Availability::unavailable(format!("model {model} has not been pulled")),
             Err(err) => Availability::unavailable(err.to_string()),
         }
     }

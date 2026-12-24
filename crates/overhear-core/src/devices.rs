@@ -81,9 +81,9 @@ fn defaults() -> (Option<String>, Option<String>) {
 pub fn list() -> Result<Vec<AudioDevice>> {
     let output = Command::new("pw-dump")
         .output()
-        .context("pw-dump を実行できない (PipeWire は動いているか)")?;
+        .context("failed to run pw-dump (is PipeWire running?)")?;
     let nodes: Vec<PwNode> =
-        serde_json::from_slice(&output.stdout).context("pw-dump の出力を解釈できない")?;
+        serde_json::from_slice(&output.stdout).context("failed to parse pw-dump output")?;
 
     let (default_sink, default_source) = defaults();
 

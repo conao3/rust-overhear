@@ -58,12 +58,12 @@ export function VocabList({
           className="rounded bg-accent/20 px-3 py-1.5 text-sm outline-none data-[disabled]:opacity-40 data-[focus-visible]:ring-2 data-[focus-visible]:ring-accent data-[hovered]:bg-accent/30"
           onPress={() => onExport(selectedIds)}
         >
-          Anki へ書き出す{selectedIds.length > 0 && ` (${selectedIds.length})`}
+          Export to Anki{selectedIds.length > 0 && ` (${selectedIds.length})`}
         </Button>
         <span className="text-xs text-ink-muted">
           {effectiveTotal > items.length
-            ? `${items.length} / ${effectiveTotal} 語`
-            : `${items.length} 語`}
+            ? `${items.length} of ${effectiveTotal} words`
+            : `${items.length} ${items.length === 1 ? "word" : "words"}`}
         </span>
         <span role="status" className="text-xs text-amber-200">
           {message}
@@ -71,7 +71,7 @@ export function VocabList({
       </div>
 
       <GridList
-        aria-label="保存した語彙"
+        aria-label="Saved vocabulary"
         items={items}
         selectionMode="multiple"
         selectedKeys={selected}
@@ -79,7 +79,7 @@ export function VocabList({
         className="flex flex-col gap-2 outline-none"
         renderEmptyState={() => (
           <div className="py-8 text-center text-sm text-ink-muted">
-            まだ語彙がない。字幕の単語をクリックして保存する
+            No saved words yet. Click a word in the subtitles to save it.
           </div>
         )}
       >
@@ -101,12 +101,12 @@ export function VocabList({
                   )}
                   {item.hasAudio && (
                     <span className="rounded bg-white/10 px-1 text-[10px] text-ink-muted">
-                      音声あり
+                      Audio
                     </span>
                   )}
                   {item.ankiNoteId && (
                     <span className="rounded bg-emerald-500/20 px-1 text-[10px] text-emerald-300">
-                      Anki 済
+                      In Anki
                     </span>
                   )}
                 </div>
@@ -126,7 +126,7 @@ export function VocabList({
                   onRemove(item.id);
                 }}
               >
-                削除
+                Delete
               </Button>
             </div>
           </GridListItem>
@@ -141,10 +141,10 @@ export function VocabList({
             onPress={onLoadMore}
           >
             {loadingMore
-              ? "読み込み中…"
+              ? "Loading…"
               : remaining > 0
-                ? `さらに読み込む (残り ${remaining} 語)`
-                : "さらに読み込む"}
+                ? `Load more (${remaining} remaining)`
+                : "Load more"}
           </Button>
         </div>
       )}

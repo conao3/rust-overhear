@@ -8,6 +8,8 @@ use std::sync::{Mutex, RwLock};
 
 use anyhow::{Context, Result};
 
+use crate::sync::{MutexExt, RwLockExt};
+
 const SERVICE: &str = "overhear";
 
 /// Pluggable secret storage backend; tests use [`MemoryBackend`].
@@ -26,20 +28,20 @@ impl KeyBackend for KeyringBackend {
         match entry.get_password() {
             Ok(key) => Ok(Some(key)),
             Err(keyring::Error::NoEntry) => Ok(None),
-            Err(err) => Err(err).with_context(|| format!("{account} のキーを読めない")),
+            Err(err) => Err(err).with_context(|| format!("failed to read the {account} key")),
         }
     }
 
     fn set(&self, account: &str, key: &str) -> Result<()> {
         keyring::Entry::new(SERVICE, account)?
             .set_password(key)
-            .with_context(|| format!("{account} のキーを保存できない"))
+            .with_context(|| format!("failed to save the {account} key"))
     }
 
     fn delete(&self, account: &str) -> Result<()> {
         match keyring::Entry::new(SERVICE, account)?.delete_credential() {
             Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
-            Err(err) => Err(err).with_context(|| format!("{account} のキーを消せない")),
+            Err(err) => Err(err).with_context(|| format!("failed to delete the {account} key")),
         }
     }
 }
@@ -50,27 +52,16 @@ pub struct MemoryBackend(pub Mutex<HashMap<String, String>>);
 
 impl KeyBackend for MemoryBackend {
     fn get(&self, account: &str) -> Result<Option<String>> {
-        Ok(self
-            .0
-            .lock()
-            .map_err(|_| anyhow::anyhow!("lock poisoned"))?
-            .get(account)
-            .cloned())
+        Ok(self.0.lock_recover().get(account).cloned())
     }
 
     fn set(&self, account: &str, key: &str) -> Result<()> {
-        self.0
-            .lock()
-            .map_err(|_| anyhow::anyhow!("lock poisoned"))?
-            .insert(account.into(), key.into());
+        self.0.lock_recover().insert(account.into(), key.into());
         Ok(())
     }
 
     fn delete(&self, account: &str) -> Result<()> {
-        self.0
-            .lock()
-            .map_err(|_| anyhow::anyhow!("lock poisoned"))?
-            .remove(account);
+        self.0.lock_recover().remove(account);
         Ok(())
     }
 }
@@ -96,7 +87,7 @@ impl ApiKeys {
     }
 
     pub fn get(&self, account: &str) -> Option<String> {
-        self.cache.read().ok()?.get(account).cloned()
+        self.cache.read_recover().get(account).cloned()
     }
 
     /// Store or delete (`None` or blank string) an API key.
@@ -106,10 +97,7 @@ impl ApiKeys {
             Some(key) => self.backend.set(account, key)?,
             None => self.backend.delete(account)?,
         }
-        let mut cache = self
-            .cache
-            .write()
-            .map_err(|_| anyhow::anyhow!("lock poisoned"))?;
+        let mut cache = self.cache.write_recover();
         match key {
             Some(key) => cache.insert(account.to_string(), key.to_string()),
             None => cache.remove(account),

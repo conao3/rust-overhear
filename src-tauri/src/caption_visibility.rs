@@ -13,12 +13,12 @@ impl CaptionVisibility {
         let path = config_dir.join("caption-visible.json");
         let visible = match std::fs::read(&path) {
             Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_else(|err| {
-                tracing::warn!(%err, "字幕バーの表示設定を読めなかった");
+                tracing::warn!(%err, "failed to read the caption bar visibility");
                 true
             }),
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => true,
             Err(err) => {
-                tracing::warn!(%err, "字幕バーの表示設定を読めなかった");
+                tracing::warn!(%err, "failed to read the caption bar visibility");
                 true
             }
         };

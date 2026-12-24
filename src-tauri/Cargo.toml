@@ -6,6 +6,9 @@ license.workspace = true
 repository.workspace = true
 description = "overhear desktop application"
 
+[lints]
+workspace = true
+
 [lib]
 name = "overhear_lib"
 

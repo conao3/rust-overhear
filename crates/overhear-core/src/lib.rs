@@ -14,6 +14,7 @@ pub mod pipeline;
 pub mod ring;
 pub mod secrets;
 pub mod settings;
+pub mod sync;
 pub mod translate;
 pub mod vocab;
 
@@ -29,5 +30,5 @@ pub fn data_dir() -> anyhow::Result<PathBuf> {
         .map(PathBuf::from)
         .or_else(|_| std::env::var("XDG_DATA_HOME").map(|d| PathBuf::from(d).join("overhear")))
         .or_else(|_| std::env::var("HOME").map(|h| PathBuf::from(h).join(".local/share/overhear")))
-        .map_err(|_| anyhow::anyhow!("データディレクトリを決められない"))
+        .map_err(|_| anyhow::anyhow!("could not determine the data directory"))
 }

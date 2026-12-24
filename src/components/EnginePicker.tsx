@@ -33,7 +33,7 @@ export function EnginePicker({ engines, selected, onChange }: Props) {
       className="flex items-center gap-2"
     >
       <Label className="text-xs whitespace-nowrap text-ink-muted">
-        翻訳エンジン
+        Translation engine
       </Label>
       <Button className="rounded bg-white/10 px-2 py-1 text-sm whitespace-nowrap outline-none data-[focus-visible]:ring-2 data-[focus-visible]:ring-accent data-[hovered]:bg-white/15">
         <SelectValue>{({ selectedText }) => selectedText}</SelectValue>
@@ -51,15 +51,15 @@ export function EnginePicker({ engines, selected, onChange }: Props) {
                 <span>{engine.displayName}</span>
                 {engine.sendsDataExternally ? (
                   <span className="rounded bg-amber-500/20 px-1 text-[10px] text-amber-300">
-                    外部送信
+                    Cloud
                   </span>
                 ) : (
                   <span className="rounded bg-emerald-500/20 px-1 text-[10px] text-emerald-300">
-                    ローカル
+                    Local
                   </span>
                 )}
                 {engine.isDefault && (
-                  <span className="text-[10px] text-ink-muted">既定</span>
+                  <span className="text-[10px] text-ink-muted">Default</span>
                 )}
               </div>
               {!engine.available && engine.unavailableReason && (

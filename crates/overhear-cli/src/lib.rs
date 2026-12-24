@@ -85,10 +85,11 @@ fn normalize_help(mut args: Vec<OsString>) -> Vec<OsString> {
     let prev_takes_value = args
         .get(args.len() - 2)
         .is_some_and(|arg| arg == "--output");
-    if !prev_takes_value && args.last().is_some_and(|arg| arg == "help") {
-        if let Some(last) = args.last_mut() {
-            *last = "--help".into();
-        }
+    if !prev_takes_value
+        && args.last().is_some_and(|arg| arg == "help")
+        && let Some(last) = args.last_mut()
+    {
+        *last = "--help".into();
     }
     args
 }

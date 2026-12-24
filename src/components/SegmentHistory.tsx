@@ -41,7 +41,7 @@ export const SegmentHistory = memo(
   }: Props) {
     return (
       <GridList
-        aria-label="発話の履歴"
+        aria-label="Subtitle history"
         items={segments}
         dependencies={[
           canTranslate,
@@ -59,7 +59,7 @@ export const SegmentHistory = memo(
           <div className="py-8 text-center text-sm text-ink-muted">
             {isSearching
               ? "No matching subtitles"
-              : "過去の発話がここに表示されます"}
+              : "Past subtitles appear here"}
           </div>
         )}
       >
@@ -97,7 +97,7 @@ export const SegmentHistory = memo(
                 ))}
                 {segment.translationError && (
                   <p className="mt-1 text-xs text-amber-300">
-                    翻訳できなかった ({segment.translationError})
+                    Could not translate ({segment.translationError})
                   </p>
                 )}
               </div>
@@ -106,15 +106,15 @@ export const SegmentHistory = memo(
                   isDisabled={segment.startMs < audioAvailableFromMs}
                   aria-label={
                     segment.startMs < audioAvailableFromMs
-                      ? "保持期間を過ぎたため、この音声は再生できません"
-                      : "この発話を聞き直す"
+                      ? "This audio is no longer kept and cannot be replayed"
+                      : "Replay this subtitle"
                   }
                   className="rounded bg-white/10 px-2 py-1 text-xs outline-none data-[disabled]:cursor-default data-[disabled]:bg-transparent data-[disabled]:text-ink-muted data-[focus-visible]:ring-2 data-[focus-visible]:ring-accent data-[hovered]:bg-white/20"
                   onPress={() => onPlay(segment)}
                 >
                   {segment.startMs < audioAvailableFromMs
-                    ? "音声なし"
-                    : "聞き直す"}
+                    ? "No audio"
+                    : "Replay"}
                 </Button>
                 {canTranslate && (
                   <Button
@@ -127,10 +127,10 @@ export const SegmentHistory = memo(
                     }
                   >
                     {isTranslating(segment)
-                      ? "翻訳中…"
+                      ? "Translating…"
                       : segment.translations.length > 0
-                        ? "訳し直す"
-                        : "訳す"}
+                        ? "Retranslate"
+                        : "Translate"}
                   </Button>
                 )}
               </div>

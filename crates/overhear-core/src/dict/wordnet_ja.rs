@@ -14,9 +14,9 @@ pub struct JapaneseWordNet {
 
 impl JapaneseWordNet {
     pub fn from_env(wordnet: Arc<WordNet>) -> Result<Self> {
-        let path = std::env::var("WORDNET_JA_PATH").context("WORDNET_JA_PATH が未設定")?;
-        let file =
-            File::open(&path).with_context(|| format!("日本語 WordNet を開けない: {path}"))?;
+        let path = std::env::var("WORDNET_JA_PATH").context("WORDNET_JA_PATH is not set")?;
+        let file = File::open(&path)
+            .with_context(|| format!("failed to open the Japanese WordNet: {path}"))?;
         Self::read(wordnet, BufReader::new(file))
     }
 
@@ -31,27 +31,27 @@ impl JapaneseWordNet {
             if fields.get(1) != Some(&"jpn:lemma") {
                 continue;
             }
-            ensure!(fields.len() == 3, "日本語 WordNet の見出し行が不正");
+            ensure!(fields.len() == 3, "invalid Japanese WordNet entry line");
             let (offset, pos) = fields[0]
                 .split_once('-')
-                .context("日本語 WordNet の synset が不正")?;
+                .context("invalid Japanese WordNet synset")?;
             let pos = match pos {
                 "n" => Pos::Noun,
                 "v" => Pos::Verb,
                 "a" | "s" => Pos::Adjective,
                 "r" => Pos::Adverb,
-                _ => anyhow::bail!("日本語 WordNet の品詞が不正: {pos}"),
+                _ => anyhow::bail!("invalid Japanese WordNet part of speech: {pos}"),
             };
-            let offset: u64 = offset.parse().context("日本語 WordNet の offset が不正")?;
+            let offset: u64 = offset.parse().context("invalid Japanese WordNet offset")?;
             let lemma = fields[2].trim().replace('+', "");
-            ensure!(!lemma.is_empty(), "日本語 WordNet の見出しが空");
+            ensure!(!lemma.is_empty(), "empty Japanese WordNet headword");
             let translations = lemmas.entry((pos, offset)).or_default();
             if !translations.contains(&lemma) {
                 translations.push(lemma);
             }
         }
-        ensure!(!lemmas.is_empty(), "日本語 WordNet が空");
-        tracing::info!(synsets = lemmas.len(), "日本語 WordNet を読み込んだ");
+        ensure!(!lemmas.is_empty(), "the Japanese WordNet is empty");
+        tracing::info!(synsets = lemmas.len(), "loaded the Japanese WordNet");
         Ok(Self { wordnet, lemmas })
     }
 }
@@ -62,7 +62,7 @@ impl Dictionary for JapaneseWordNet {
     }
 
     fn display_name(&self) -> &str {
-        "日本語 WordNet (英和)"
+        "Japanese WordNet (English-Japanese)"
     }
 
     fn lookup(&self, surface: &str) -> Vec<DictEntry> {

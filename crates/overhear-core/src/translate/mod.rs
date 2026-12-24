@@ -8,6 +8,7 @@ use std::sync::{Arc, RwLock};
 use async_trait::async_trait;
 
 use crate::model::Translation;
+use crate::sync::RwLockExt;
 
 pub mod deepl;
 pub mod google;
@@ -54,9 +55,9 @@ pub struct TranslateRequest {
 
 #[derive(Debug, thiserror::Error)]
 pub enum TranslateError {
-    #[error("翻訳エンジンが利用できない: {0}")]
+    #[error("translation engine unavailable: {0}")]
     Unavailable(String),
-    #[error("翻訳に失敗した: {0}")]
+    #[error("translation failed: {0}")]
     Failed(String),
 }
 
@@ -123,21 +124,15 @@ impl TranslatorRegistry {
     /// Switch the default translation engine; rejects unregistered engine IDs.
     pub fn set_default(&self, id: &str) -> anyhow::Result<()> {
         if self.get(id).is_none() {
-            anyhow::bail!("翻訳エンジン {id} は登録されていない");
+            anyhow::bail!("translation engine {id} is not registered");
         }
-        let mut default_id = self
-            .default_id
-            .write()
-            .map_err(|_| anyhow::anyhow!("lock poisoned"))?;
+        let mut default_id = self.default_id.write_recover();
         *default_id = id.to_string();
         Ok(())
     }
 
     pub fn default_id(&self) -> String {
-        self.default_id
-            .read()
-            .map(|id| id.clone())
-            .unwrap_or_default()
+        self.default_id.read_recover().clone()
     }
 
     pub fn list(&self) -> &[Arc<dyn Translator>] {
@@ -154,10 +149,10 @@ impl TranslatorRegistry {
             Ok(()) => tracing::info!(
                 engine = engine.id(),
                 elapsed_ms = started.elapsed().as_millis() as u64,
-                "翻訳エンジンの準備が済んだ"
+                "translation engine is ready"
             ),
             Err(err) => {
-                tracing::warn!(engine = engine.id(), %err, "翻訳エンジンを準備できなかった")
+                tracing::warn!(engine = engine.id(), %err, "failed to prepare the translation engine")
             }
         }
     }
@@ -192,11 +187,11 @@ impl TranslatorRegistry {
                     });
                 }
                 Err(err) => {
-                    tracing::warn!(engine = wanted, %err, "翻訳に失敗したのでフォールバックする");
+                    tracing::warn!(engine = wanted, %err, "translation failed; falling back");
                     format!("{wanted}: {err}")
                 }
             },
-            None => format!("翻訳エンジン {wanted} は登録されていない"),
+            None => format!("translation engine {wanted} is not registered"),
         };
 
         if wanted == default_id {
@@ -204,7 +199,7 @@ impl TranslatorRegistry {
         }
         let fallback = self
             .get(&default_id)
-            .ok_or_else(|| format!("{first_error} / 既定エンジン {default_id} が無い"))?;
+            .ok_or_else(|| format!("{first_error} / default engine {default_id} is missing"))?;
         match fallback.translate(req).await {
             Ok(text) => Ok(Translation {
                 engine_id: fallback.id().to_string(),
@@ -213,7 +208,7 @@ impl TranslatorRegistry {
                 fallback_from: Some(wanted.to_string()),
             }),
             Err(err) => {
-                tracing::warn!(%err, "フォールバック先の翻訳も失敗した");
+                tracing::warn!(%err, "the fallback translation also failed");
                 Err(format!("{first_error} / {default_id}: {err}"))
             }
         }

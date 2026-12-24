@@ -115,10 +115,10 @@ impl ClockMap {
             _ => {}
         }
         self.points.push((fed, skipped));
-        if self.points.len() > MAX_CLOCK_POINTS {
-            if let Some((_, skipped)) = self.points.drain(..MAX_CLOCK_POINTS / 2).next_back() {
-                self.evicted_skipped = skipped;
-            }
+        if self.points.len() > MAX_CLOCK_POINTS
+            && let Some((_, skipped)) = self.points.drain(..MAX_CLOCK_POINTS / 2).next_back()
+        {
+            self.evicted_skipped = skipped;
         }
     }
 

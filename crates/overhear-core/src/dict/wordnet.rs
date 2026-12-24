@@ -65,7 +65,7 @@ pub struct WordNet {
 impl WordNet {
     pub fn from_env() -> Result<Self> {
         let dir = std::env::var("WORDNET_DICT_DIR")
-            .context("WORDNET_DICT_DIR が未設定 (nix develop の外で実行していないか)")?;
+            .context("WORDNET_DICT_DIR is not set (run inside nix develop)")?;
         Self::open(dir)
     }
 
@@ -73,7 +73,7 @@ impl WordNet {
         let dir = dict_dir.as_ref();
         if !dir.join("index.noun").exists() {
             return Err(anyhow!(
-                "WordNet の dict ディレクトリが見つからない: {}",
+                "WordNet dict directory not found: {}",
                 dir.display()
             ));
         }
@@ -82,7 +82,7 @@ impl WordNet {
         for pos in Pos::all() {
             let suffix = pos_suffix(pos);
             let index = load_index(&dir.join(format!("index.{suffix}")))
-                .with_context(|| format!("index.{suffix} の読み込み"))?;
+                .with_context(|| format!("failed to load index.{suffix}"))?;
             let exceptions =
                 load_exceptions(&dir.join(format!("{suffix}.exc"))).unwrap_or_default();
             by_pos.insert(
@@ -96,7 +96,7 @@ impl WordNet {
         }
 
         let total: usize = by_pos.values().map(|p| p.index.len()).sum();
-        tracing::info!(lemmas = total, dir = %dir.display(), "WordNet を読み込んだ");
+        tracing::info!(lemmas = total, dir = %dir.display(), "loaded WordNet");
         Ok(Self { by_pos })
     }
 
@@ -180,7 +180,7 @@ impl Dictionary for WordNet {
     }
 
     fn display_name(&self) -> &str {
-        "WordNet 3.0 (英英)"
+        "WordNet 3.0 (English)"
     }
 
     fn lookup(&self, surface: &str) -> Vec<DictEntry> {
@@ -377,11 +377,11 @@ mod tests {
     #[test]
     fn looks_up_a_plain_noun() {
         let Some(wn) = wordnet() else {
-            eprintln!("WORDNET_DICT_DIR が無いので skip");
+            eprintln!("WORDNET_DICT_DIR is not set; skipping");
             return;
         };
         let entries = wn.lookup("dog");
-        assert!(!entries.is_empty(), "dog が引けない");
+        assert!(!entries.is_empty(), "dog was not found");
         let noun = entries.iter().find(|e| e.pos == Some(Pos::Noun)).unwrap();
         assert_eq!(noun.lemma, "dog");
         assert!(noun.senses[0].definition.contains("domesticated"));

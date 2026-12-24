@@ -18,6 +18,8 @@ Use low parallelism on shared hosts:
 
 - Full CI check: `make ci`
 - Tests only: `CARGO_BUILD_JOBS=2 cargo test --workspace -- --test-threads=2`, `pnpm exec tsc --noEmit`, `pnpm test`
+- Frontend lint: `pnpm lint` (Biome; Prettier owns formatting)
+- Dependency advisories and licenses: `cargo deny check advisories licenses` (`deny.toml`)
 - Formatting: `nix fmt`
 - Nix build: `nix build .#default --option cores 4 --max-jobs 1`
 - Require bundled dictionaries during tests: `OVERHEAR_REQUIRE_BUNDLED_DICTS=1`
@@ -28,10 +30,17 @@ Use low parallelism on shared hosts:
 - Child processes (`whisper-server`, `overhear-server`) are wrapped with `die_with_parent` (`PR_SET_PDEATHSIG` on Linux) to prevent orphans.
 - Never leak API keys or URLs with credentials in logs or error messages (`reqwest::Error::without_url()`).
 - Keep authentication tokens compared in constant time and passed via `Authorization: Bearer <token>` or WebSocket `connectionParams`.
+- Keep the `Host` and `Origin` allowlist in `crates/overhear-server/src/access.rs` applied to every route, including the WebSocket upgrade.
+- Keep the Tauri CSP in `src-tauri/tauri.conf.json` as narrow as the frontend needs, and grant webviews only the capabilities they call.
+- Take locks through `overhear_core::sync` (`lock_recover`, `read_recover`, `write_recover`) so poisoning is handled the same way everywhere.
+- Avoid `unwrap()` outside tests; `clippy::unwrap_used` is enabled for the workspace.
+- Expose millisecond timestamps in GraphQL as `Float`.
+- Pin GitHub Actions to release tags and run `gh actions-lock` to update `.github/workflows/actions.lock`.
 - Bound external HTTP requests with explicit `connect_timeout` and `timeout`.
 - Data directories use Unix mode `0700`; `settings.json`, `db.sqlite`, `overhear.lock`, and `overhear.sock` use `0600`.
 
 ## Writing Style
 
+- Write UI text, logs, and error messages in English. Japanese appears only in dictionary data, translations, and test fixtures.
 - Write code, comments, commit messages, README, and `AGENTS.md` in natural English.
 - Avoid middle dots (`U+30FB`, `U+00B7`) and em dashes (`U+2014`) in code, comments, and documentation.

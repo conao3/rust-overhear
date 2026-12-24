@@ -42,7 +42,7 @@ impl Drop for WhisperRefiner {
 
 /// Pick an ephemeral localhost port; `whisper-server` does not interpret `--port 0`.
 fn pick_port() -> Result<u16> {
-    let listener = TcpListener::bind("127.0.0.1:0").context("空きポートの確保")?;
+    let listener = TcpListener::bind("127.0.0.1:0").context("failed to reserve a free port")?;
     Ok(listener.local_addr()?.port())
 }
 
@@ -50,13 +50,13 @@ impl WhisperRefiner {
     /// Spawn `whisper-server` with the model path from `WHISPER_MODEL_PATH`.
     pub fn spawn_from_env(threads: usize) -> Result<Self> {
         let model = std::env::var("WHISPER_MODEL_PATH")
-            .context("WHISPER_MODEL_PATH が未設定 (nix develop の外で実行していないか)")?;
+            .context("WHISPER_MODEL_PATH is not set (run inside nix develop)")?;
         Self::spawn(&model, threads)
     }
 
     pub fn spawn(model_path: &str, threads: usize) -> Result<Self> {
         if !std::path::Path::new(model_path).exists() {
-            return Err(anyhow!("whisper のモデルが見つからない: {model_path}"));
+            return Err(anyhow!("whisper model not found: {model_path}"));
         }
         let port = pick_port()?;
         let mut command = Command::new("whisper-server");
@@ -81,9 +81,9 @@ impl WhisperRefiner {
         // Ensure `whisper-server` is killed if the parent exits abruptly.
         let child = die_with_parent(&mut command)
             .spawn()
-            .context("whisper-server の起動に失敗した (PATH にあるか)")?;
+            .context("failed to start whisper-server (is it on PATH?)")?;
 
-        tracing::info!(port, model = %model_path, "whisper-server を起動した");
+        tracing::info!(port, model = %model_path, "started whisper-server");
         let client = reqwest::Client::builder()
             .connect_timeout(CONNECT_TIMEOUT)
             .timeout(REQUEST_TIMEOUT)
@@ -138,7 +138,7 @@ impl WhisperRefiner {
     /// Send mono PCM16 audio to `/inference` and return normalized refined text.
     pub async fn refine(&self, pcm: &[i16], sample_rate: u32) -> Result<String> {
         if pcm.is_empty() {
-            return Err(anyhow!("音声が空"));
+            return Err(anyhow!("audio is empty"));
         }
         let wav = encode_wav(pcm, sample_rate);
         let part = reqwest::multipart::Part::bytes(wav)
@@ -154,14 +154,14 @@ impl WhisperRefiner {
             .multipart(form)
             .send()
             .await
-            .context("whisper-server に送れない")?;
+            .context("failed to send audio to whisper-server")?;
         if !resp.status().is_success() {
-            return Err(anyhow!("whisper-server が {} を返した", resp.status()));
+            return Err(anyhow!("whisper-server returned {}", resp.status()));
         }
         let parsed: InferenceResponse = resp
             .json()
             .await
-            .context("whisper-server の応答を解釈できない")?;
+            .context("failed to parse the whisper-server response")?;
         Ok(strip_non_speech(&normalize(&parsed.text)))
     }
 

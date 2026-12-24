@@ -25,7 +25,9 @@ export function TranslateAction({
   if (!canTranslate || segment.status !== "FINAL") return null;
   if (translating) {
     return (
-      <p className={`text-sm text-ink-muted/60 ${className ?? ""}`}>翻訳中…</p>
+      <p className={`text-sm text-ink-muted/60 ${className ?? ""}`}>
+        Translating…
+      </p>
     );
   }
   return (
@@ -34,11 +36,11 @@ export function TranslateAction({
         className="rounded bg-white/10 px-2 py-1 text-sm text-ink-muted outline-none data-[focus-visible]:ring-2 data-[focus-visible]:ring-accent data-[hovered]:bg-white/20"
         onPress={() => onTranslate(segment)}
       >
-        訳す
+        Translate
       </Button>
       {segment.translationError && (
         <span className="text-xs text-amber-300">
-          翻訳できなかった ({segment.translationError})
+          Could not translate ({segment.translationError})
         </span>
       )}
     </div>

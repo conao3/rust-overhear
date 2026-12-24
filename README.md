@@ -55,7 +55,9 @@ nix develop
 make dev-server   # Run overhear-server on 127.0.0.1:4747 with --no-auth --graphiql
 make dev-web      # Run the Vite dev server
 make test         # Run cargo test, tsc --noEmit, and pnpm test
-make ci           # Run formatting, clippy, tests, and type checks
+make lint         # Run the Biome linter
+make deny         # Check dependency advisories and licenses with cargo-deny
+make ci           # Run formatting, linters, tests, and type checks
 make fmt          # Run nix fmt
 ```
 
@@ -76,10 +78,13 @@ nix build .#default --option cores 4 --max-jobs 1
 
 All `/graphql` and `/audio/{id}.wav` requests require `Authorization: Bearer <token>` unless `--no-auth` is passed. WebSocket subscriptions authenticate via `connectionParams.token`.
 
+Every route also rejects requests with `403` unless `Host` is `127.0.0.1:<port>` or `localhost:<port>` and `Origin` is absent, the Tauri app, the Vite dev server on port `1420`, or `http://127.0.0.1:<port>`. Open GraphiQL at `http://127.0.0.1:<port>/`. Clients that send no `Origin`, such as `curl`, are allowed, so `--no-auth` leaves the server open to every local process and logs a warning.
+
 ## Data and Privacy
 
 - Audio capture, ASR, dictionaries, and Ollama translation stay local by default.
 - Data directories use Unix mode `0700`; `settings.json`, `db.sqlite`, `overhear.lock`, and `overhear.sock` use `0600`.
+- If `settings.json` is invalid at startup, it is renamed to `settings.json.broken-<unix-seconds>` and default settings are used.
 - Saved vocabulary items and audio clips remain local until exported to AnkiConnect or deleted.
 
 ## License
