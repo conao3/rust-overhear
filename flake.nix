@@ -24,7 +24,7 @@
       imports = [ inputs.treefmt-nix.flakeModule ];
 
       perSystem =
-        { system, ... }:
+        { config, system, ... }:
         let
           overlay =
             final: prev:
@@ -108,6 +108,8 @@
             inherit pkgs aprilLibDir desktopItem;
             inherit (inputs) crane;
           };
+
+          checks.package = config.packages.default;
 
           devShells.default = pkgs.mkShell {
             packages = with pkgs; [
