@@ -1,92 +1,50 @@
-# overhear
+<p align="center"><img src="docs/assets/banner.png" alt="overhear: Turn Linux system audio into live clickable subtitles for language learning" width="880"></p>
+<p align="center"><strong>Turn Linux system audio into live, clickable subtitles for language learning, local by default</strong></p>
+<p align="center"><a href="https://github.com/conao3/rust-overhear/actions/workflows/ci.yml"><img src="https://github.com/conao3/rust-overhear/actions/workflows/ci.yml/badge.svg?branch=master" alt="CI"></a> <a href="LICENSE"><img src="https://img.shields.io/github/license/conao3/rust-overhear" alt="License: GPL-3.0-only"></a> <a href="https://github.com/conao3/rust-overhear/stargazers"><img src="https://img.shields.io/github/stars/conao3/rust-overhear?style=flat" alt="GitHub stars"></a></p>
+<p align="center"><a href="#quick-start">Quick start</a> | <a href="#screenshots">Screenshots</a> | <a href="#capabilities">Capabilities</a> | <a href="#license">License</a></p>
+<h1>overhear</h1>
 
-Turn any system audio on Linux into live, clickable subtitles for language learning, completely local by default.
+Studying a language from Linux desktop audio, videos, or livestreams usually means pausing playback to look up words by hand or sending audio streams to third-party cloud services. `overhear` captures Linux system audio locally and renders live, clickable dual subtitles in a Tauri 2 desktop app backed by a Rust workspace. Look up words immediately, replay spoken segments, build a vocabulary list, and export flashcards to Anki with no cloud upload required.
 
-## Problem
+## Quick start
 
-Watching videos, podcasts, or calls in a second language usually forces a choice between pausing every sentence to look up words manually, or sending your audio to cloud transcription services. Built-in caption overlays rarely support instant dictionary lookup, audio replay, or Anki export.
+`overhear` is distributed as a Nix flake packaging the Tauri 2 desktop application and CLI tools:
 
-## Solution
-
-Run `overhear` with one command:
-
-```sh
+```bash
 nix run github:conao3/rust-overhear
 ```
 
-## Before / After
+## Screenshots
 
-| Workflow        | Before                               | After                                                     |
-| --------------- | ------------------------------------ | --------------------------------------------------------- |
-| Live subtitles  | App-specific or missing captions     | Always-on-top overlay for any PipeWire system audio       |
-| Word lookup     | Pause, copy, switch to a dictionary  | Click any word for WordNet, EJDict, and IPA               |
-| Review and Anki | Manual screenshots and typing        | One-click save with sentence, gloss, and WAV audio clip   |
-| Privacy         | Cloud ASR and translation by default | Local `april-asr`, `whisper.cpp`, and `Ollama` by default |
+### Live caption bar
 
-## Table of Contents
+<p align="center"><img src="images/caption-bar.png" alt="overhear live clickable dual subtitle caption bar" width="820"></p>
 
-- [Problem](#problem)
-- [Solution](#solution)
-- [Before / After](#before--after)
-- [Architecture](#architecture)
-- [When Translation Runs](#when-translation-runs)
-- [Development](#development)
-- [Build Cache](#build-cache)
-- [CLI and Authentication](#cli-and-authentication)
-- [Data and Privacy](#data-and-privacy)
-- [License](#license)
+### Instant dictionary lookup
 
-## Architecture
+<p align="center"><img src="images/dictionary.png" alt="overhear instant dictionary lookup popup" width="820"></p>
 
-- **`crates/overhear-core`**: PipeWire capture (`pw-record`), silence gate with `ClockMap` offset tracking, ring buffer, two-pass ASR (`april-asr` and `whisper.cpp`), dictionaries (WordNet 3.0, EJDict, IPA, Japanese WordNet ruby), translation strategies (Ollama, DeepL, Google Translate), SQLite vocabulary store, and AnkiConnect export.
-- **`crates/overhear-server`**: Localhost-only (`127.0.0.1`) HTTP/WebSocket GraphQL server (`graphql-ws`). Reserves `stdout` strictly for startup connection JSON (`Announce`) and logs to `stderr`.
-- **`crates/overhear-cli`**: Shared CLI grammar, parsers, and output formatters.
-- **`src-tauri`**: Tauri desktop shell managing the `caption` overlay, `main` studio window, global shortcuts (`Ctrl+Alt+O`, `Ctrl+Alt+S`), tray icon, XDG autostart, and `Supervisor` restarts.
-- **`src`**: React, TypeScript, Tailwind CSS, and Apollo Client frontend.
+### Vocabulary studio
 
-## When Translation Runs
+<p align="center"><img src="images/vocab.png" alt="overhear vocabulary studio and Anki export" width="820"></p>
 
-Translation runs when you request it manually or when speech pauses long enough to translate the latest finalized line. Switch between local Ollama (default) and optional DeepL or Google Translate in Settings. API keys are stored in the OS Secret Service keyring and sent only via request headers.
+## Capabilities
 
-## Development
+| Capability | Details |
+| --- | --- |
+| Local system audio capture | Listens directly to Linux system audio with local processing by default and zero required cloud uploads. |
+| Clickable dual subtitles | Displays live source and translated captions where every word can be clicked during playback. |
+| Instant dictionary lookup | Opens definitions in context directly from the caption bar without leaving the video or stream. |
+| Audio replay | Replays recent spoken lines so you can re-check pronunciation and phrasing. |
+| Vocabulary studio and Anki export | Saves encountered words with context and exports ready-to-study decks to Anki. |
 
-```sh
-nix develop
-make dev-server   # Run overhear-server on 127.0.0.1:4747 with --no-auth --graphiql
-make dev-web      # Run the Vite dev server
-make test         # Run cargo test, tsc --noEmit, and pnpm test
-make lint         # Run the Biome linter
-make deny         # Check dependency advisories and licenses with cargo-deny
-make ci           # Run formatting, linters, tests, and type checks
-make fmt          # Run nix fmt
-```
+### Workspace layout
 
-See `scripts/README.md` for subtitle recording, mock AnkiConnect testing, and build cache benchmarks.
-
-## Build Cache
-
-The Nix build splits dependencies (`rust-deps`), frontend (`frontend`), and the application (`default`) using Crane and `lib.fileset`. Run `python3 scripts/benchmark-build.py` to inspect cache boundaries, or build with:
-
-```sh
-nix build .#default --option cores 4 --max-jobs 1
-```
-
-## CLI and Authentication
-
-- `overhear [app start-app [--autostart|--no-autostart]]`: Launch the desktop app. Global options such as `--debug` and `--output` work with or without a subcommand.
-- `overhear-server server start-server [OPTIONS]`: Launch the GraphQL backend (`--port`, `--auth`/`--no-auth`, `--graphiql`/`--no-graphiql`, `--mock`/`--no-mock`, `--whisper`/`--no-whisper`, `--whisper-threads`, `--silence-threshold`, `--ring-seconds` max `86400`, `--target-lang`, `--translator`).
-
-All `/graphql` and `/audio/{id}.wav` requests require `Authorization: Bearer <token>` unless `--no-auth` is passed. WebSocket subscriptions authenticate via `connectionParams.token`.
-
-Every route also rejects requests with `403` unless `Host` is `127.0.0.1:<port>` or `localhost:<port>` and `Origin` is absent, the Tauri app, the Vite dev server on port `1420`, or `http://127.0.0.1:<port>`. Open GraphiQL at `http://127.0.0.1:<port>/`. Clients that send no `Origin`, such as `curl`, are allowed, so `--no-auth` leaves the server open to every local process and logs a warning.
-
-## Data and Privacy
-
-- Audio capture, ASR, dictionaries, and Ollama translation stay local by default.
-- Data directories use Unix mode `0700`; `settings.json`, `db.sqlite`, `overhear.lock`, and `overhear.sock` use `0600`.
-- If `settings.json` is invalid at startup, it is renamed to `settings.json.broken-<unix-seconds>` and default settings are used.
-- Saved vocabulary items and audio clips remain local until exported to AnkiConnect or deleted.
+- `overhear-core`: core audio, transcription, and domain logic.
+- `overhear-server`: local backend service coordinating live captioning and vocabulary state.
+- `overhear-cli`: command-line interface for running and controlling `overhear`.
+- `src-tauri`: Tauri 2 desktop shell for the floating caption bar, dictionary popup, and vocabulary studio.
 
 ## License
 
-Licensed under the [GPL-3.0-only](LICENSE). Third-party notices are in [THIRD_PARTY_LICENSES.txt](THIRD_PARTY_LICENSES.txt).
+Licensed under **GPL-3.0-only**. See [LICENSE](LICENSE) for full terms and [THIRD_PARTY_LICENSES.txt](THIRD_PARTY_LICENSES.txt) for third-party component notices.
