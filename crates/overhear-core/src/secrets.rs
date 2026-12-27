@@ -4,13 +4,27 @@
 //! caching loaded keys in memory at startup to avoid repeated D-Bus round-trips.
 
 use std::collections::HashMap;
-use std::sync::{Mutex, RwLock};
+use std::sync::{Arc, LazyLock, Mutex, RwLock};
 
 use anyhow::{Context, Result};
+use keyring_core::{CredentialStore, Entry, Error};
 
 use crate::sync::{MutexExt, RwLockExt};
 
 const SERVICE: &str = "overhear";
+
+static STORE: LazyLock<std::result::Result<Arc<CredentialStore>, String>> = LazyLock::new(|| {
+    let store = zbus_secret_service_keyring_store::Store::new()
+        .map_err(|err| format!("failed to initialize the Secret Service keyring: {err}"))?;
+    let store: Arc<CredentialStore> = store;
+    Ok(store)
+});
+
+fn entry(account: &str) -> Result<Entry> {
+    let store = STORE.as_ref().map_err(|err| anyhow::anyhow!("{err}"))?;
+    Entry::new_in_store(store, SERVICE, account)
+        .with_context(|| format!("failed to open the {account} keyring entry"))
+}
 
 /// Pluggable secret storage backend; tests use [`MemoryBackend`].
 pub trait KeyBackend: Send + Sync {
@@ -19,28 +33,27 @@ pub trait KeyBackend: Send + Sync {
     fn delete(&self, account: &str) -> Result<()>;
 }
 
-/// OS Secret Service backend via `keyring`.
+/// OS Secret Service backend via the keyring Secret Service store.
 pub struct KeyringBackend;
 
 impl KeyBackend for KeyringBackend {
     fn get(&self, account: &str) -> Result<Option<String>> {
-        let entry = keyring::Entry::new(SERVICE, account)?;
-        match entry.get_password() {
+        match entry(account)?.get_password() {
             Ok(key) => Ok(Some(key)),
-            Err(keyring::Error::NoEntry) => Ok(None),
+            Err(Error::NoEntry) => Ok(None),
             Err(err) => Err(err).with_context(|| format!("failed to read the {account} key")),
         }
     }
 
     fn set(&self, account: &str, key: &str) -> Result<()> {
-        keyring::Entry::new(SERVICE, account)?
+        entry(account)?
             .set_password(key)
             .with_context(|| format!("failed to save the {account} key"))
     }
 
     fn delete(&self, account: &str) -> Result<()> {
-        match keyring::Entry::new(SERVICE, account)?.delete_credential() {
-            Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+        match entry(account)?.delete_credential() {
+            Ok(()) | Err(Error::NoEntry) => Ok(()),
             Err(err) => Err(err).with_context(|| format!("failed to delete the {account} key")),
         }
     }

@@ -25,7 +25,8 @@ async-trait = "0.1"
 rusqlite.workspace = true
 chrono.workspace = true
 libc.workspace = true
-keyring = "4"
+keyring-core = "1"
+zbus-secret-service-keyring-store = { version = "2", features = ["crypto-rust"] }
 reqwest = { version = "0.13", default-features = false, features = ["json", "rustls", "multipart", "form", "query"] }
 
 tempfile.workspace = true
