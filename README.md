@@ -30,13 +30,13 @@ nix run github:conao3/rust-overhear
 
 ## Capabilities
 
-| Capability | Details |
-| --- | --- |
-| Local system audio capture | Listens directly to Linux system audio with local processing by default and zero required cloud uploads. |
-| Clickable dual subtitles | Displays live source and translated captions where every word can be clicked during playback. |
-| Instant dictionary lookup | Opens definitions in context directly from the caption bar without leaving the video or stream. |
-| Audio replay | Replays recent spoken lines so you can re-check pronunciation and phrasing. |
-| Vocabulary studio and Anki export | Saves encountered words with context and exports ready-to-study decks to Anki. |
+| Capability                        | Details                                                                                                  |
+| --------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| Local system audio capture        | Listens directly to Linux system audio with local processing by default and zero required cloud uploads. |
+| Clickable dual subtitles          | Displays live source and translated captions where every word can be clicked during playback.            |
+| Instant dictionary lookup         | Opens definitions in context directly from the caption bar without leaving the video or stream.          |
+| Audio replay                      | Replays recent spoken lines so you can re-check pronunciation and phrasing.                              |
+| Vocabulary studio and Anki export | Saves encountered words with context and exports ready-to-study decks to Anki.                           |
 
 ### Workspace layout
 
