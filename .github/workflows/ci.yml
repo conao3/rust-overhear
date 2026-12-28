@@ -79,7 +79,7 @@ jobs:
           primary-key: nix-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('flake.lock', 'flake.nix', 'nix/**/*.nix', 'rust-toolchain.toml', 'Cargo.lock', 'pnpm-lock.yaml') }}
           save: ${{ github.ref == 'refs/heads/master' }}
           gc-max-store-size: 7G
-      - uses: cachix/cachix-action@v17
+      - uses: cachix/cachix-action@v18.0.0
         if: env.CACHIX_CACHE != ''
         with:
           name: ${{ env.CACHIX_CACHE }}
